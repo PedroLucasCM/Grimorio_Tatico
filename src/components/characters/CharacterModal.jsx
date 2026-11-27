@@ -47,7 +47,7 @@ export default function CharacterModal() {
     race: "Humano",
     humanBonusAttr: "for",
     characterClass: "Combatente",
-    lineage: "Guerreiro",
+    lineage: "",
     god: "nenhum",
     armor: "medium",
     description: "",
@@ -105,7 +105,7 @@ export default function CharacterModal() {
       const availableLineages = Object.keys(ECOS_CLASSES[characterClass]?.lineages || {});
       const lineage = availableLineages.includes(editingCharacter.lineage)
         ? editingCharacter.lineage
-        : availableLineages[0] || "";
+        : "";
       const generatedPassiveEffects = buildPassiveEffectList(race, characterClass, editingCharacter.god || "nenhum", lineage);
       const savedPassiveEffects = Array.isArray(editingCharacter.passiveEffects)
         ? [
@@ -167,7 +167,7 @@ export default function CharacterModal() {
         race: defaultRace,
         humanBonusAttr: defaultHumanBonus,
         characterClass: defaultClass,
-        lineage: "Guerreiro",
+        lineage: "",
         god: "nenhum",
         armor: "medium",
         description: "",
@@ -187,7 +187,7 @@ export default function CharacterModal() {
         freeNextSpell: false,
         longRestAbilitiesUsed: [],
         skills: "",
-        passiveEffects: buildPassiveEffectList(defaultRace, defaultClass, "nenhum", "Guerreiro"),
+        passiveEffects: buildPassiveEffectList(defaultRace, defaultClass, "nenhum", ""),
         notes: "Começa com 200 EC.",
         autoCalculate: true,
       });
@@ -302,7 +302,7 @@ export default function CharacterModal() {
   // Seleção de Classe
   const handleClassChange = (className) => {
     setFormData((prev) => {
-      const lineage = Object.keys(ECOS_CLASSES[className]?.lineages || {})[0] || "";
+      const lineage = "";
       const next = {
         ...prev,
         characterClass: className,
@@ -570,23 +570,27 @@ export default function CharacterModal() {
                 </select>
               </div>
 
-              <div>
-                <label className="block text-[11px] font-semibold text-zinc-400 mb-1">Linhagem</label>
-                <select
-                  value={formData.lineage}
-                  onChange={(e) => handleLineageChange(e.target.value)}
-                  className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-sm text-amber-300 font-semibold focus:border-red-600 focus:outline-none"
-                >
-                  {Object.entries(selectedClassObj?.lineages || {}).map(([id, lineage]) => (
-                    <option key={id} value={id}>{lineage.name}</option>
-                  ))}
-                </select>
-                {selectedLineageObj?.mainAttrs && (
-                  <p className="mt-1 text-[10px] text-zinc-500">
-                    Atributos principais: {selectedLineageObj.mainAttrs.join(" e ")}
-                  </p>
-                )}
-              </div>
+              {editingCharacter && (
+                <div>
+                  <label className="block text-[11px] font-semibold text-zinc-400 mb-1">Linhagem</label>
+                  <select
+                    value={formData.lineage}
+                    onChange={(e) => handleLineageChange(e.target.value)}
+                    className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-sm text-amber-300 font-semibold focus:border-red-600 focus:outline-none"
+                  >
+                    <option value="">Nenhuma linhagem</option>
+                    {Object.entries(selectedClassObj?.lineages || {}).map(([id, lineage]) => (
+                      <option key={id} value={id}>{lineage.name}</option>
+                    ))}
+                  </select>
+                  {selectedLineageObj?.mainAttrs && (
+                    <p className="mt-1 text-[10px] text-zinc-500">
+                      Atributos principais: {selectedLineageObj.mainAttrs.join(" e ")}
+                    </p>
+                  )}
+                </div>
+              )}
+
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">

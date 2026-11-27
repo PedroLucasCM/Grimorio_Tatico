@@ -130,7 +130,7 @@ function isPositiveEffect(name) {
 }
 
 export default function CharacterViewModal() {
-  const { viewingCharacter, closeViewModal, updateCharacterStats } = useCharacters();
+  const { viewingCharacter, closeViewModal, updateCharacterStats, exportCharacter } = useCharacters();
   const { addDiceLog } = useDice();
   const { addFeedEvent, revealDiceFeed, lowerFeed } = useFeed();
   const { showToast } = useToast();
@@ -308,14 +308,26 @@ export default function CharacterViewModal() {
               {character.name || 'Personagem sem nome'}
             </h2>
           </div>
-          <button
-            type="button"
-            onClick={closeViewModal}
-            aria-label="Fechar visualização da ficha"
-            className="shrink-0 rounded-lg p-2 text-zinc-400 transition hover:bg-zinc-800 hover:text-white"
-          >
-            <i className="fa-solid fa-xmark"></i>
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => exportCharacter(character)}
+              aria-label="Exportar esta ficha"
+              title="Exportar ficha JSON"
+              className="rounded-lg border border-zinc-700 px-3 py-2 text-xs font-semibold text-zinc-300 transition hover:border-zinc-600 hover:bg-zinc-800 hover:text-white"
+            >
+              <i className="fa-solid fa-download sm:mr-1.5"></i>
+              <span className="hidden sm:inline">Exportar</span>
+            </button>
+            <button
+              type="button"
+              onClick={closeViewModal}
+              aria-label="Fechar visualização da ficha"
+              className="rounded-lg p-2 text-zinc-400 transition hover:bg-zinc-800 hover:text-white"
+            >
+              <i className="fa-solid fa-xmark"></i>
+            </button>
+          </div>
         </header>
 
         <nav aria-label="Abas da ficha" className="flex shrink-0 gap-1 border-b border-zinc-800 bg-zinc-950/50 px-3 pt-2 sm:px-5">
@@ -346,7 +358,7 @@ export default function CharacterViewModal() {
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
             <InfoField label="Raça" value={race?.name || character.race} valueClassName="text-amber-300" />
             <InfoField label="Classe" value={characterClass?.name || character.characterClass} valueClassName="text-red-300" />
-            <InfoField label="Linhagem" value={lineage?.name || character.lineage} />
+            <InfoField label="Linhagem" value={lineage?.name || character.lineage || "Nenhuma"} />
             <InfoField label="Atributos principais" value={lineage?.mainAttrs?.join(' / ') || '—'} />
             <InfoField label="Divindade" value={god?.name || character.god} valueClassName="text-purple-300" />
             <InfoField label="Armadura" value={armor?.name || character.armor} valueClassName="text-blue-300" />

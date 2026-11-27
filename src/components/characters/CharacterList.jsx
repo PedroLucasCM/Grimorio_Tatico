@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { useCharacters } from '../../context/CharacterContext.jsx';
 import CharacterCard from './CharacterCard.jsx';
 import CharacterModal from './CharacterModal.jsx';
@@ -11,8 +11,10 @@ export default function CharacterList() {
     setCategoryFilter,
     searchQuery,
     setSearchQuery,
-    openModal
+    openModal,
+    importCharacter
   } = useCharacters();
+  const importInputRef = useRef(null);
 
   const countAll = characters.length;
   const countPjs = characters.filter(c => c.type === 'Jogador').length;
@@ -31,6 +33,12 @@ export default function CharacterList() {
     return `px-3 py-1.5 text-xs font-bold rounded-md transition whitespace-nowrap ${
       isActive ? 'bg-red-600 text-white shadow' : 'text-zinc-400 hover:text-white'
     }`;
+  };
+
+  const handleImportChange = (event) => {
+    const file = event.target.files?.[0];
+    if (file) importCharacter(file);
+    event.target.value = '';
   };
 
   return (
@@ -63,6 +71,22 @@ export default function CharacterList() {
               className="w-full bg-zinc-950 border border-zinc-800 rounded-lg pl-9 pr-3 py-1.5 text-sm text-zinc-200 focus:outline-none focus:border-red-600"
             />
           </div>
+
+          <button
+            type="button"
+            onClick={() => importInputRef.current?.click()}
+            className="px-3 py-2 border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 font-semibold text-sm rounded-lg transition flex items-center gap-2 whitespace-nowrap"
+          >
+            <i className="fa-solid fa-file-import text-xs"></i>
+            <span>Importar ficha</span>
+          </button>
+          <input
+            ref={importInputRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={handleImportChange}
+            className="hidden"
+          />
 
           <button
             onClick={() => openModal()}

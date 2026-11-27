@@ -6,6 +6,43 @@ import { useToast } from './ToastContext.jsx';
 
 const CharacterContext = createContext(null);
 
+const CHARACTER_ARRAY_FIELDS = [
+  'weapons',
+  'spells',
+  'consumables',
+  'trainedSkills',
+  'passiveEffects',
+  'activeEffects',
+  'conditions',
+];
+const CHARACTER_OBJECT_FIELDS = ['attributes', 'baseAttributes', 'conditionDurations'];
+const CHARACTER_STRING_FIELDS = ['type', 'race', 'characterClass', 'lineage', 'god'];
+
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isCharacterExport(value) {
+  return isRecord(value)
+    && typeof value.name === 'string'
+    && value.name.trim().length > 0
+    && CHARACTER_ARRAY_FIELDS.every((field) => value[field] === undefined || Array.isArray(value[field]))
+    && CHARACTER_OBJECT_FIELDS.every((field) => value[field] === undefined || isRecord(value[field]))
+    && CHARACTER_STRING_FIELDS.every((field) => value[field] === undefined || typeof value[field] === 'string');
+}
+
+function downloadJson(data, fileName) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export function CharacterProvider({ children }) {
   const { showToast } = useToast();
 
@@ -164,16 +201,20 @@ export function CharacterProvider({ children }) {
 
   const exportData = useCallback(() => {
     const data = loadStoredData() || { characters };
-    const jsonStr = JSON.stringify(data, null, 2);
-    const blob = new Blob([jsonStr], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `ecos_de_gaia_backup_${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadJson(data, `ecos_de_gaia_backup_${new Date().toISOString().slice(0, 10)}.json`);
     showToast('Backup exportado com sucesso!');
   }, [characters, showToast]);
+
+  const exportCharacter = useCallback((character) => {
+    if (!character || typeof character.name !== 'string' || !character.name.trim()) {
+      showToast('Não foi possível exportar esta ficha.', 'error');
+      return;
+    }
+
+    const safeName = character.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim() || 'personagem';
+    downloadJson(character, `ficha_${safeName}_${new Date().toISOString().slice(0, 10)}.json`);
+    showToast(`Ficha de "${character.name}" exportada.`);
+  }, [showToast]);
 
   const importData = useCallback((file) => {
     if (!file) return;
@@ -191,6 +232,39 @@ export function CharacterProvider({ children }) {
       } catch (err) {
         showToast('Erro ao ler o arquivo.', 'error');
       }
+    };
+    reader.readAsText(file);
+  }, [showToast]);
+
+  const importCharacter = useCallback((file) => {
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      let imported;
+      try {
+        imported = JSON.parse(String(reader.result));
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        showToast(`Arquivo JSON inválido: ${detail}`, 'error');
+        return;
+      }
+
+      if (!isCharacterExport(imported)) {
+        showToast('O arquivo não contém uma ficha de personagem válida.', 'error');
+        return;
+      }
+
+      const character = {
+        ...imported,
+        id: generateId(),
+        name: imported.name.trim(),
+      };
+      setCharacters((previous) => [...previous, character]);
+      showToast(`Ficha de "${character.name}" importada como uma nova ficha.`);
+    };
+    reader.onerror = () => {
+      showToast('Não foi possível ler o arquivo selecionado.', 'error');
     };
     reader.readAsText(file);
   }, [showToast]);
@@ -219,7 +293,9 @@ export function CharacterProvider({ children }) {
         compendiumSpells,
         compendiumConsumables,
         exportData,
-        importData
+        importData,
+        exportCharacter,
+        importCharacter
       }}
     >
       {children}
