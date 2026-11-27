@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useCharacters } from "../../context/CharacterContext.jsx";
+import { useToast } from "../../context/ToastContext.jsx";
 import {
   ECOS_RACES,
   ECOS_CLASSES,
@@ -23,8 +24,47 @@ function buildPassiveEffectList(raceId, className, godId, lineageId = "") {
   return buildPermanentPassiveEffects(raceId, className, lineageId, godId);
 }
 
+async function optimizeAvatar(file) {
+  if (!file.type.startsWith('image/')) {
+    throw new Error('Selecione um arquivo de imagem válido.');
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    throw new Error('A imagem deve ter no máximo 10 MB.');
+  }
+
+  const imageUrl = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    await new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = () => reject(new Error('Não foi possível abrir esta imagem.'));
+      image.src = imageUrl;
+    });
+
+    if (!image.naturalWidth || !image.naturalHeight || image.naturalWidth * image.naturalHeight > 40000000) {
+      throw new Error('A resolução da imagem é muito alta para processar.');
+    }
+
+    const scale = Math.min(1, 512 / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Não foi possível processar esta imagem.');
+
+    context.fillStyle = '#18181b';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', 0.82);
+  } finally {
+    URL.revokeObjectURL(imageUrl);
+  }
+}
+
 export default function CharacterModal() {
   const { isModalOpen, editingCharacter, closeModal, saveCharacter, compendiumWeapons, compendiumSpells, compendiumConsumables } = useCharacters();
+  const { showToast } = useToast();
+  const avatarInputRef = useRef(null);
 
   // Estado para o popup de descrição da perícia
   const [activeSkillModal, setActiveSkillModal] = useState(null);
@@ -51,6 +91,7 @@ export default function CharacterModal() {
     god: "nenhum",
     armor: "medium",
     description: "",
+    avatar: "",
     hpMax: 22,
     resourceMax: 4,
     humanityMax: 20,
@@ -127,6 +168,7 @@ export default function CharacterModal() {
         god: editingCharacter.god || "nenhum",
         armor: editingCharacter.armor || "medium",
         description: editingCharacter.description || "",
+        avatar: editingCharacter.avatar || "",
         hpMax: editingCharacter.hpMax ?? calculateEcosMaxPv(characterClass, finalAttrs.vig),
         resourceMax: editingCharacter.resourceMax ?? calculateEcosMaxPf(characterClass, finalAttrs.pre),
         humanityMax: editingCharacter.humanityMax ?? calculateEcosHumanity(characterClass),
@@ -171,6 +213,7 @@ export default function CharacterModal() {
         god: "nenhum",
         armor: "medium",
         description: "",
+        avatar: "",
         hpMax: calculateEcosMaxPv(defaultClass, defaultFinal.vig),
         resourceMax: calculateEcosMaxPf(defaultClass, defaultFinal.pre),
         humanityMax: calculateEcosHumanity(defaultClass),
@@ -195,6 +238,25 @@ export default function CharacterModal() {
   }, [editingCharacter, isModalOpen]);
 
   if (!isModalOpen) return null;
+
+  const handleAvatarChange = async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      const avatar = await optimizeAvatar(file);
+      setFormData((previous) => ({ ...previous, avatar }));
+      showToast('Imagem adicionada à ficha.');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Não foi possível processar a imagem.', 'error');
+    } finally {
+      event.target.value = '';
+    }
+  };
+
+  const removeAvatar = () => {
+    setFormData((previous) => ({ ...previous, avatar: '' }));
+    if (avatarInputRef.current) avatarInputRef.current.value = '';
+  };
 
   // Recálculo automático das estatísticas vitais oficiais de Ecos de Gaia
   const applyAutoCalculations = (updated) => {
@@ -511,6 +573,46 @@ export default function CharacterModal() {
             <span className="block text-xs font-bold text-red-400 uppercase tracking-wider flex items-center gap-1.5">
               <i className="fa-solid fa-id-card"></i> 1. Identidade, Raça & Classe
             </span>
+
+            <div className="flex flex-wrap items-center gap-3 rounded-lg border border-zinc-800 bg-zinc-900/60 p-3">
+              <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-zinc-700 bg-zinc-950 text-zinc-600">
+                {formData.avatar ? (
+                  <img src={formData.avatar} alt={`Avatar de ${formData.name || 'personagem'}`} className="h-full w-full object-cover" />
+                ) : (
+                  <i className="fa-solid fa-user text-2xl"></i>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div>
+                  <span className="block text-xs font-semibold text-zinc-200">Foto / avatar</span>
+                  <span className="text-[10px] text-zinc-500">Será reduzida para até 512 px e incluída nos backups.</span>
+                </div>
+                <input
+                  ref={avatarInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleAvatarChange}
+                  className="hidden"
+                  aria-label="Enviar imagem do personagem"
+                />
+                <button
+                  type="button"
+                  onClick={() => avatarInputRef.current?.click()}
+                  className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs font-semibold text-zinc-200 transition hover:border-blue-600 hover:text-blue-300"
+                >
+                  <i className="fa-solid fa-upload mr-1.5"></i>{formData.avatar ? 'Trocar imagem' : 'Enviar imagem'}
+                </button>
+                {formData.avatar && (
+                  <button
+                    type="button"
+                    onClick={removeAvatar}
+                    className="rounded-lg border border-red-900/70 bg-red-950/40 px-3 py-1.5 text-xs font-semibold text-red-300 transition hover:bg-red-900/60"
+                  >
+                    Remover
+                  </button>
+                )}
+              </div>
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               {/* Nome */}

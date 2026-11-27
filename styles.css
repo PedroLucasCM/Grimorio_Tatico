@@ -4,6 +4,54 @@ body {
   color: #f4f4f5;
 }
 
+.combatant-name-link {
+  border-radius: 0.25rem;
+  padding: 0 0.15rem;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.combatant-name-link[data-character-type='Jogador']:hover,
+.combatant-name-link[data-character-type='Jogador']:focus-visible {
+  color: #60a5fa;
+  background-color: rgb(30 58 138 / 30%);
+}
+
+.combatant-name-link[data-character-type='NPC']:hover,
+.combatant-name-link[data-character-type='NPC']:focus-visible {
+  color: #fbbf24;
+  background-color: rgb(120 53 15 / 30%);
+}
+
+.combatant-name-link[data-character-type='Monstro']:hover,
+.combatant-name-link[data-character-type='Monstro']:focus-visible {
+  color: #f87171;
+  background-color: rgb(127 29 29 / 30%);
+}
+
+.combatant-type-badge {
+  border: 1px solid #3f3f46;
+  background-color: #27272a;
+  color: #d4d4d8;
+}
+
+.combatant-type-badge[data-character-type='Jogador'] {
+  border-color: #1e40af;
+  background-color: rgb(30 58 138 / 50%);
+  color: #93c5fd;
+}
+
+.combatant-type-badge[data-character-type='NPC'] {
+  border-color: #92400e;
+  background-color: rgb(120 53 15 / 50%);
+  color: #fcd34d;
+}
+
+.combatant-type-badge[data-character-type='Monstro'] {
+  border-color: #991b1b;
+  background-color: rgb(127 29 29 / 50%);
+  color: #fca5a5;
+}
+
 /* Custom Scrollbar */
 ::-webkit-scrollbar {
   width: 8px;

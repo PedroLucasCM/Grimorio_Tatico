@@ -32,9 +32,16 @@ export default function CharacterCard({ character }) {
         {/* Header do Card */}
         <div className="flex justify-between items-start gap-2">
           <div>
-            <h3 className="font-extrabold text-base text-zinc-100 flex items-center gap-2">
-              {character.name}
-            </h3>
+            <div className="flex items-center gap-2">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950 text-sm font-bold text-zinc-500">
+                {character.avatar ? (
+                  <img src={character.avatar} alt={`Avatar de ${character.name}`} className="h-full w-full object-cover" loading="lazy" />
+                ) : (
+                  character.name?.charAt(0)?.toUpperCase() || '?'
+                )}
+              </div>
+              <h3 className="font-extrabold text-base text-zinc-100">{character.name}</h3>
+            </div>
             <div className="flex flex-wrap items-center gap-1.5 mt-1 text-xs">
               <span className={`inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${badgeStyle}`}>
                 {character.type}

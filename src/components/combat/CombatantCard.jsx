@@ -1,5 +1,6 @@
 import React from 'react';
 import { useCombat } from '../../context/CombatContext.jsx';
+import { useCharacters } from '../../context/CharacterContext.jsx';
 import {
   ALL_CONDITIONS,
   getCanonicalConditionName,
@@ -42,6 +43,7 @@ function isPassiveAbility(ability, passiveEffects = []) {
 }
 
 export default function CombatantCard({ combatant, isActive }) {
+  const { characters, openViewModal } = useCharacters();
   const {
     combat,
     alterHp,
@@ -81,6 +83,10 @@ export default function CombatantCard({ combatant, isActive }) {
   const passiveEffects = Array.isArray(combatant.passiveEffects)
     ? combatant.passiveEffects
     : buildPermanentPassiveEffects(combatant.race, combatant.characterClass, combatant.lineage, combatant.god);
+  const openCombatantSheet = () => {
+    const character = characters.find((item) => item.id === combatant.id);
+    openViewModal(character ? { ...character, ...combatant } : combatant);
+  };
 
   const handleWeaponClick = (wIdx) => {
     if (cannotAct) return;
@@ -155,9 +161,27 @@ export default function CombatantCard({ combatant, isActive }) {
               <span className="text-[9px] text-zinc-600">d20: {combatant.diceResult}</span>
             </div>
 
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950 text-sm font-bold text-zinc-500">
+              {combatant.avatar ? (
+                <img src={combatant.avatar} alt={`Avatar de ${combatant.name}`} className="h-full w-full object-cover" />
+              ) : (
+                combatant.name?.charAt(0)?.toUpperCase() || '?'
+              )}
+            </div>
+
             <div>
               <div className="flex items-center space-x-2">
-                <h4 className="font-extrabold text-base text-zinc-100">{combatant.name}</h4>
+              <h4 className="font-extrabold text-base">
+                <button
+                  type="button"
+                  onClick={openCombatantSheet}
+                  data-character-type={combatant.type}
+                  className="combatant-name-link text-zinc-100 focus:outline-none focus-visible:underline"
+                  title={`Abrir ficha de ${combatant.name}`}
+                >
+                  {combatant.name}
+                </button>
+              </h4>
                 {isActive && (
                   <span className="text-[10px] bg-red-600 text-white font-black px-2 py-0.5 rounded-full uppercase animate-pulse">
                     TURNO ATUAL
@@ -165,7 +189,12 @@ export default function CombatantCard({ combatant, isActive }) {
                 )}
               </div>
               <div className="text-xs text-zinc-400 flex items-center gap-2 mt-0.5">
-                <span className="text-[10px] px-1.5 py-0.2 bg-zinc-800 rounded text-zinc-300 font-semibold">{combatant.type}</span>
+                <span
+                  data-character-type={combatant.type}
+                  className="combatant-type-badge text-[10px] px-1.5 py-0.2 rounded font-semibold"
+                >
+                  {combatant.type}
+                </span>
                 <span className="text-[10px] px-1.5 py-0.2 bg-blue-950 text-blue-300 rounded border border-blue-900 font-bold">
                   Def: {effectiveDefense}
                 </span>

@@ -59,7 +59,7 @@ function InfoField({ label, value, valueClassName = 'text-zinc-100' }) {
   );
 }
 
-function StatInput({ pool, label, value, min = 0, onCommit, focusClassName }) {
+function StatInput({ pool, label, value, min = 0, onCommit, focusClassName, readOnly = false }) {
   const [draft, setDraft] = useState(String(value));
 
   useEffect(() => {
@@ -84,19 +84,25 @@ function StatInput({ pool, label, value, min = 0, onCommit, focusClassName }) {
   return (
     <label className="min-w-0 text-center">
       <span className="mb-1 block text-[9px] font-semibold text-zinc-500">{label}</span>
-      <input
-        type="number"
-        min={min}
-        step="1"
-        aria-label={`${pool} ${label.toLowerCase()}`}
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') event.currentTarget.blur();
-        }}
-        className={`w-full rounded-md border border-zinc-700 bg-zinc-950 px-1 py-1 text-center text-sm font-bold text-zinc-100 focus:outline-none ${focusClassName}`}
-      />
+      {readOnly ? (
+        <span aria-label={`${pool} ${label.toLowerCase()}`} className="block rounded-md border border-zinc-800 bg-zinc-950/70 px-1 py-1 text-sm font-bold text-zinc-100">
+          {value}
+        </span>
+      ) : (
+        <input
+          type="number"
+          min={min}
+          step="1"
+          aria-label={`${pool} ${label.toLowerCase()}`}
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') event.currentTarget.blur();
+          }}
+          className={`w-full rounded-md border border-zinc-700 bg-zinc-950 px-1 py-1 text-center text-sm font-bold text-zinc-100 focus:outline-none ${focusClassName}`}
+        />
+      )}
     </label>
   );
 }
@@ -129,7 +135,7 @@ function isPositiveEffect(name) {
   return /amparado|ben[cç][aã]o|buff|bonus|b[oô]nus|energiz|focado|fortific|inspirad|invisivel|oculto|proteg|regener|vigor|agiliz/.test(normalized);
 }
 
-export default function CharacterViewModal() {
+export default function CharacterViewModal({ readOnly = false }) {
   const { viewingCharacter, closeViewModal, updateCharacterStats, exportCharacter } = useCharacters();
   const { addDiceLog } = useDice();
   const { addFeedEvent, revealDiceFeed, lowerFeed } = useFeed();
@@ -305,13 +311,22 @@ export default function CharacterViewModal() {
         onClick={(event) => event.stopPropagation()}
       >
         <header className="flex shrink-0 items-start justify-between gap-4 border-b border-zinc-800 bg-zinc-950/80 px-4 py-4 sm:px-6">
-          <div className="min-w-0">
-            <span className={`mb-2 inline-flex rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${badgeStyle}`}>
-              {character.type || 'Ficha'}
-            </span>
-            <h2 id="character-view-title" className="truncate text-xl font-extrabold text-zinc-100 sm:text-2xl">
-              {character.name || 'Personagem sem nome'}
-            </h2>
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900 text-zinc-600">
+              {character.avatar ? (
+                <img src={character.avatar} alt={`Avatar de ${character.name}`} className="h-full w-full object-cover" />
+              ) : (
+                <i className="fa-solid fa-user text-xl"></i>
+              )}
+            </div>
+            <div className="min-w-0">
+              <span className={`mb-2 inline-flex rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide ${badgeStyle}`}>
+                {character.type || 'Ficha'}
+              </span>
+              <h2 id="character-view-title" className="truncate text-xl font-extrabold text-zinc-100 sm:text-2xl">
+                {character.name || 'Personagem sem nome'}
+              </h2>
+            </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <button
@@ -377,16 +392,16 @@ export default function CharacterViewModal() {
               <div className="flex min-h-[122px] flex-col justify-between rounded-xl border border-zinc-800 bg-zinc-900/80 px-2 py-2 text-center transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-700/70 hover:bg-emerald-950/30">
                 <span className="text-[11px] font-bold text-emerald-400">PV</span>
                 <div className="grid grid-cols-2 gap-1">
-                  <StatInput pool="PV" label="Atual" value={hpCurrent} onCommit={(value) => updatePoolValue('hpCurrent', 'hpMax', hpCurrent, hpMax, 'hpCurrent', value, 1)} focusClassName="focus:border-emerald-500" />
-                  <StatInput pool="PV" label="Máx" value={hpMax} min={1} onCommit={(value) => updatePoolValue('hpCurrent', 'hpMax', hpCurrent, hpMax, 'hpMax', value, 1)} focusClassName="focus:border-emerald-500" />
+                  <StatInput pool="PV" label="Atual" value={hpCurrent} onCommit={(value) => updatePoolValue('hpCurrent', 'hpMax', hpCurrent, hpMax, 'hpCurrent', value, 1)} focusClassName="focus:border-emerald-500" readOnly={readOnly} />
+                  <StatInput pool="PV" label="Máx" value={hpMax} min={1} onCommit={(value) => updatePoolValue('hpCurrent', 'hpMax', hpCurrent, hpMax, 'hpMax', value, 1)} focusClassName="focus:border-emerald-500" readOnly={readOnly} />
                 </div>
                 <span className="text-[9px] text-zinc-500">{character.characterClass || 'Classe'} + VIG</span>
               </div>
               <div className="flex min-h-[122px] flex-col justify-between rounded-xl border border-zinc-800 bg-zinc-900/80 px-2 py-2 text-center transition-all duration-200 hover:-translate-y-0.5 hover:border-purple-700/70 hover:bg-purple-950/30">
                 <span className="text-[11px] font-bold text-purple-400">PF</span>
                 <div className="grid grid-cols-2 gap-1">
-                  <StatInput pool="PF" label="Atual" value={resourceCurrent} onCommit={(value) => updatePoolValue('resourceCurrent', 'resourceMax', resourceCurrent, resourceMax, 'resourceCurrent', value, 0)} focusClassName="focus:border-purple-500" />
-                  <StatInput pool="PF" label="Máx" value={resourceMax} onCommit={(value) => updatePoolValue('resourceCurrent', 'resourceMax', resourceCurrent, resourceMax, 'resourceMax', value, 0)} focusClassName="focus:border-purple-500" />
+                  <StatInput pool="PF" label="Atual" value={resourceCurrent} onCommit={(value) => updatePoolValue('resourceCurrent', 'resourceMax', resourceCurrent, resourceMax, 'resourceCurrent', value, 0)} focusClassName="focus:border-purple-500" readOnly={readOnly} />
+                  <StatInput pool="PF" label="Máx" value={resourceMax} onCommit={(value) => updatePoolValue('resourceCurrent', 'resourceMax', resourceCurrent, resourceMax, 'resourceMax', value, 0)} focusClassName="focus:border-purple-500" readOnly={readOnly} />
                 </div>
                 <span className="text-[9px] text-zinc-500">{character.characterClass || 'Classe'} + PRE</span>
               </div>
@@ -398,8 +413,8 @@ export default function CharacterViewModal() {
               <div className="flex min-h-[122px] flex-col justify-between rounded-xl border border-zinc-800 bg-zinc-900/80 px-2 py-2 text-center transition-all duration-200 hover:-translate-y-0.5 hover:border-pink-700/70 hover:bg-pink-950/30">
                 <span className="text-[11px] font-bold text-pink-400">Humanidade</span>
                 <div className="grid grid-cols-2 gap-1">
-                  <StatInput pool="Humanidade" label="Atual" value={humanityCurrent} onCommit={(value) => updatePoolValue('humanityCurrent', 'humanityMax', humanityCurrent, humanityMax, 'humanityCurrent', value, 0)} focusClassName="focus:border-pink-500" />
-                  <StatInput pool="Humanidade" label="Máx" value={humanityMax} onCommit={(value) => updatePoolValue('humanityCurrent', 'humanityMax', humanityCurrent, humanityMax, 'humanityMax', value, 0)} focusClassName="focus:border-pink-500" />
+                  <StatInput pool="Humanidade" label="Atual" value={humanityCurrent} onCommit={(value) => updatePoolValue('humanityCurrent', 'humanityMax', humanityCurrent, humanityMax, 'humanityCurrent', value, 0)} focusClassName="focus:border-pink-500" readOnly={readOnly} />
+                  <StatInput pool="Humanidade" label="Máx" value={humanityMax} onCommit={(value) => updatePoolValue('humanityCurrent', 'humanityMax', humanityCurrent, humanityMax, 'humanityMax', value, 0)} focusClassName="focus:border-pink-500" readOnly={readOnly} />
                 </div>
                 <span className="text-[9px] text-zinc-500">Atual / máximo</span>
               </div>

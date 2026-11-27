@@ -291,6 +291,7 @@ export function CombatProvider({ children }) {
         stabilized: false,
         reactionsRemaining: 1,
         notes: template.notes,
+        avatar: template.avatar || '',
         weapons: Array.isArray(template.weapons) ? JSON.parse(JSON.stringify(template.weapons)) : [],
         spells: Array.isArray(template.spells) ? JSON.parse(JSON.stringify(template.spells)) : [],
         consumables: Array.isArray(template.consumables) ? JSON.parse(JSON.stringify(template.consumables)) : [],
