@@ -1491,7 +1491,7 @@ export function CombatProvider({ children }) {
           'atordoado',
           'exausto',
           'perturbado',
-        ];
+        ].map(normalizeCondition);
         const conditionToRemove = cureTarget.conditions?.find((condition) =>
           simpleConditions.includes(normalizeCondition(condition))
         );
@@ -1601,6 +1601,28 @@ export function CombatProvider({ children }) {
 
     // 3. CONSUMÍVEL
     else if (type === 'item') {
+      const itemEffectType = item.effectType || 'heal';
+      const supportedEffectTypes = [
+        'heal',
+        'heal_area',
+        'mana',
+        'mana_area',
+        'humanity',
+        'full_restore',
+        'full_restore_area',
+        'cure_condition',
+        'camp_rest',
+        'drain_pf',
+        'inflict_condition',
+        'reaction',
+        'buff',
+        'damage',
+      ];
+      if (!supportedEffectTypes.includes(itemEffectType)) {
+        showToast(`O efeito de ${item.name} não é reconhecido; o item não foi consumido.`, 'error');
+        return;
+      }
+
       // Reduz estoque na instância do combate
       setCombat(prev => {
         const updatedCombatants = prev.combatants.map(c => {
@@ -1662,7 +1684,7 @@ export function CombatProvider({ children }) {
         const itemTarget = target || actor;
         let effectDetail = "";
 
-        if (item.effectType === 'heal') {
+        if (itemEffectType === 'heal') {
           let healAmount = 0;
           const diceMatch = (item.value || '').match(/(\d+)d(\d+)/i);
           if (diceMatch) {
@@ -1681,11 +1703,11 @@ export function CombatProvider({ children }) {
             toggleCondition(itemTarget.instanceId, 'Sangramento');
             effectDetail += ` e estancou a condição **Sangramento**`;
           }
-        } else if (item.effectType === 'mana') {
+        } else if (itemEffectType === 'mana') {
           const gain = parseInt(item.value) || 2;
           alterResource(itemTarget.instanceId, gain);
           effectDetail = `Restaurou **+${gain} Pontos de Foco (PF)**`;
-        } else if (item.effectType === 'humanity') {
+        } else if (itemEffectType === 'humanity') {
           const gain = parseInt(item.value) || 1;
           setCombat((prev) => ({
             ...prev,
@@ -1705,11 +1727,11 @@ export function CombatProvider({ children }) {
             }),
           }));
           effectDetail = `Restaurou **+${gain} Humanidade**`;
-        } else if (item.effectType === 'full_restore') {
+        } else if (itemEffectType === 'full_restore') {
           alterHp(itemTarget.instanceId, itemTarget.hpMax);
           setResourceDirect(itemTarget.instanceId, itemTarget.resourceMax);
           effectDetail = `Restaurou **100% de PV** e regenerou todos os **Pontos de Foco (PF)**`;
-        } else if (item.effectType === 'cure_condition') {
+        } else if (itemEffectType === 'cure_condition') {
           if (item.conditionTarget === 'ALL') {
             setCombat(prev => ({
               ...prev,
@@ -1739,17 +1761,17 @@ export function CombatProvider({ children }) {
               effectDetail = `Nenhum efeito: alvo não possuía ${item.conditionTarget}`;
             }
           }
-        } else if (item.effectType === 'drain_pf') {
+        } else if (itemEffectType === 'drain_pf') {
           const drain = parseInt(item.value) || 2;
           alterResource(itemTarget.instanceId, -drain);
           effectDetail = `Drenou **-${drain} PF** do alvo!`;
-        } else if (item.effectType === 'inflict_condition') {
+        } else if (itemEffectType === 'inflict_condition') {
           const condToApply = item.conditionTarget || 'Tontura';
           if (!hasCondition(itemTarget, normalizeCondition(condToApply))) {
             applyCondition(itemTarget.instanceId, condToApply);
           }
           effectDetail = `Infligiu a condição **${condToApply}**${itemTarget.conditionDurations?.[normalizeCondition(condToApply)] ? ` por ${itemTarget.conditionDurations[normalizeCondition(condToApply)]} rodada(s)` : ''}`;
-        } else if (item.effectType === 'reaction') {
+        } else if (itemEffectType === 'reaction') {
           setCombat((prev) => ({
             ...prev,
             combatants: prev.combatants.map((combatant) => combatant.instanceId === itemTarget.instanceId
@@ -1757,9 +1779,9 @@ export function CombatProvider({ children }) {
               : combatant),
           }));
           effectDetail = `Concedeu **+1 Reação adicional** na rodada atual`;
-        } else if (item.effectType === 'buff') {
+        } else if (itemEffectType === 'buff') {
           effectDetail = `Concedeu bônus de **${item.value}** até o final da cena`;
-        } else if (item.effectType === 'damage') {
+        } else if (itemEffectType === 'damage') {
           const dmg = parseInt(item.value) || 5;
           alterHp(itemTarget.instanceId, -dmg);
           effectDetail = `Causou ${dmg} de dano`;
