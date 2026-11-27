@@ -73,6 +73,7 @@ export default function TargetModal() {
     .replace(/^-|-$/g, '');
   const isConditionCureSpell = type === 'spell'
     && (spell.id === 'toque-purificador' || spell.name === 'Toque Purificador');
+  const isCombatAbility = type === 'spell' && spell.isCombatAbility === true;
   const isBuff = type === 'spell' && spell.spellType === 'buff';
   const isSelfOnlyBuff = ['furia', 'forma-selvagem', 'camuflagem-sombria'].includes(spellId);
   const isEquilibriumBuff = spellId === 'equilibrio-primordial';
@@ -105,10 +106,14 @@ export default function TargetModal() {
     const isHeal = spell.spellType === 'heal';
     isBeneficial = isHeal || (isBuff && !isSmokeBuff && (!isEquilibriumBuff || buffMode === 'strengthen'));
     isGroupAllowed = (isHeal && !isConditionCureSpell) || isSmokeBuff;
-    title = isConditionCureSpell
+    title = isCombatAbility
+      ? `⚡ Usar Habilidade: ${spell.name}`
+      : isConditionCureSpell
       ? `✨ Purificar condição: ${spell.name}`
       : (isHeal ? `✨ Canalizar Cura: ${spell.name}` : (isBuff ? `✨ Ativar Efeito: ${spell.name}` : `🔮 Conjurar Magia: ${spell.name}`));
-    description = isConditionCureSpell
+    description = isCombatAbility
+      ? `${spell.desc} (Custo: ${spell.cost ?? 1} PF).`
+      : isConditionCureSpell
       ? `${actor.name} removerá uma condição negativa simples do alvo e restaurará 1 PF.`
       : isBuff
         ? `${actor.name} ativará ${spell.name}: ${spell.desc} (Custo: ${actor.freeNextSpell ? 0 : (spell.cost ?? 1)} PF).`
@@ -133,15 +138,23 @@ export default function TargetModal() {
     activeDefense,
     counterWeaponIndex,
   };
-  const targetCombatants = type !== 'spell' || (!isBeneficial && !isBuff)
+  const targetCombatants = type !== 'spell'
     ? allCombatants
+      : isSelfOnlyBuff
+        ? allCombatants.filter((combatant) => combatant.instanceId === actor.instanceId)
+        : isCombatAbility && spell.spellType === 'damage'
+          ? allCombatants.filter((combatant) => combatant.instanceId !== actor.instanceId)
     : isSmokeBuff
-      ? allCombatants.filter((combatant) => combatant.type !== actor.type && combatant.type !== 'Jogador')
-    : isSelfOnlyBuff
-      ? allCombatants.filter((combatant) => combatant.instanceId === actor.instanceId)
+      ? allCombatants.filter((combatant) => actor.type === 'Jogador'
+        ? combatant.type !== 'Jogador'
+        : combatant.type === 'Jogador')
       : isBeneficial
-        ? allCombatants.filter((combatant) => combatant.type === actor.type || combatant.type === 'Jogador')
-        : allCombatants.filter((combatant) => combatant.type !== actor.type && combatant.type !== 'Jogador');
+        ? allCombatants.filter((combatant) => actor.type === 'Jogador'
+          ? combatant.type === 'Jogador'
+          : combatant.type !== 'Jogador')
+        : allCombatants.filter((combatant) => actor.type === 'Jogador'
+          ? combatant.type !== 'Jogador'
+          : combatant.type === 'Jogador');
 
   return (
     <div className="fixed inset-0 bg-zinc-950/95 z-50 flex items-center justify-center p-4">
@@ -179,7 +192,7 @@ export default function TargetModal() {
                 </span>
               </label>
 
-              {type === 'spell' && spell.spellType === 'damage' && (
+              {type === 'spell' && spell.spellType === 'damage' && !isCombatAbility && (
                 <label className="flex items-center gap-1.5 cursor-pointer text-zinc-300">
                   <input
                     type="checkbox"
@@ -195,7 +208,7 @@ export default function TargetModal() {
               )}
             </div>
 
-            {!isBeneficial && (
+            {!isBeneficial && !isCombatAbility && (
               <div className="pt-1.5 border-t border-zinc-800/80 flex items-center justify-between text-xs">
                 <span className="text-[11px] text-zinc-400">Reação de Defesa:</span>
                 <select

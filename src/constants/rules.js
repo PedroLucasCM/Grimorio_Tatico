@@ -372,7 +372,7 @@ export const ECOS_CLASSES = {
             type: "Ativo",
             cost: "2 PF",
             effect:
-              "Corte de saque rápido: 1d10 cortante e força teste de Agilidade (DT 10 + AGI Espadachim); falha: arma desarmada ou redução da metade do Deslocamento por 2 rodadas.",
+              "O Espadachim alinha sua postura e canaliza sua energia em um corte fulminante de saque rápido. O ataque causa 1d10 de dano cortante e força o alvo a realizar um teste de resistência de Agilidade (DT 10 + Agilidade do Espadachim), em caso de falha, o inimigo tem sua arma desarmada ou sofre redução de metade do seu Deslocamento por 2 rodadas.",
           },
           {
             name: "Corte Decisivo (3 PF)",

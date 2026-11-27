@@ -271,7 +271,7 @@
       "danoBase": 0,
       "custo": 2,
       "condicao": "",
-      "descricao": "Causa 1d10 cortante e pode desarmar o alvo ou reduzir seu Deslocamento - Espadachim",
+      "descricao": "Postura de Saque: Iaijutsu (2 PF): O Espadachim alinha sua postura e canaliza sua energia em um corte fulminante de saque rápido. O ataque causa 1d10 de dano cortante e força o alvo a realizar um teste de resistência de Agilidade (DT 10 + Agilidade do Espadachim), em caso de falha, o inimigo tem sua arma desarmada ou sofre redução de metade do seu Deslocamento por 2 rodadas.",
       "classe": "Espadachim"
     },
     {

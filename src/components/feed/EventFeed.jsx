@@ -1,7 +1,47 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useFeed } from '../../context/FeedContext.jsx';
+import { ECOS_SKILLS } from '../../constants/rules.js';
+import { CONSUMABLE_PRESETS, SPELL_PRESETS } from '../../constants/presets.js';
+
+function normalizeReferenceName(name) {
+  return String(name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
+function getEventReference(event) {
+  const reference = event.reference;
+  if (!reference?.name) return null;
+
+  const normalizedName = normalizeReferenceName(reference.name);
+  const spell = SPELL_PRESETS.find((item) => (
+    normalizeReferenceName(item.name) === normalizedName
+    || normalizeReferenceName(item.name.split(':').pop()) === normalizedName
+  ));
+  const consumable = CONSUMABLE_PRESETS.find((item) => normalizeReferenceName(item.name) === normalizedName);
+  const skill = ECOS_SKILLS.find((item) => normalizeReferenceName(item.name) === normalizedName);
+  const kind = reference.kind || (
+    event.type === 'item'
+      ? 'consumable'
+      : event.type === 'spell' || event.type === 'heal'
+        ? 'spell'
+        : skill
+          ? 'skill'
+          : 'ability'
+  );
+
+  return {
+    name: reference.name,
+    kind,
+    description: spell?.desc || consumable?.desc || skill?.desc || reference.description,
+  };
+}
 
 export default function EventFeed() {
+  const [expandedReferenceId, setExpandedReferenceId] = useState(null);
   const {
     events,
     filter,
@@ -49,6 +89,42 @@ export default function EventFeed() {
       }
       return <span key={index}>{part}</span>;
     });
+  };
+
+  const renderEventTitle = (event, reference) => {
+    if (!reference?.description) return event.title;
+    const title = String(event.title || '');
+    const nameIndex = title.indexOf(reference.name);
+    const isExpanded = expandedReferenceId === event.id;
+    const nameColor = {
+      ability: 'text-amber-400 hover:text-amber-300',
+      consumable: 'text-emerald-400 hover:text-emerald-300',
+      spell: 'text-purple-400 hover:text-purple-300',
+      skill: 'text-blue-400 hover:text-blue-300',
+      weapon: 'text-red-400 hover:text-red-300',
+    }[reference.kind] || 'text-zinc-200 hover:text-sky-300';
+    const nameButton = (
+      <button
+        type="button"
+        aria-expanded={isExpanded}
+        onClick={() => setExpandedReferenceId((current) => current === event.id ? null : event.id)}
+        className={`${nameColor} underline decoration-dotted underline-offset-2 transition`}
+      >
+        {reference.name}
+      </button>
+    );
+
+    if (nameIndex < 0) {
+      return <>{title}{title ? ' — ' : ''}{nameButton}</>;
+    }
+
+    return (
+      <>
+        {title.slice(0, nameIndex)}
+        {nameButton}
+        {title.slice(nameIndex + reference.name.length)}
+      </>
+    );
   };
 
   return (
@@ -160,11 +236,13 @@ export default function EventFeed() {
                 <p className="text-[10px] text-zinc-700 mt-1">Ataques, magias e rolagens aparecerão aqui.</p>
               </div>
             ) : (
-              filteredEvents.map((ev) => (
-                <div
-                  key={ev.id}
-                  className="bg-zinc-900/80 border border-zinc-800/70 hover:border-zinc-700/80 rounded-xl p-2.5 transition flex flex-col gap-1.5 shadow-sm"
-                >
+              filteredEvents.map((ev) => {
+                const reference = getEventReference(ev);
+                return (
+                  <div
+                    key={ev.id}
+                    className="bg-zinc-900/80 border border-zinc-800/70 hover:border-zinc-700/80 rounded-xl p-2.5 transition flex flex-col gap-1.5 shadow-sm"
+                  >
                   <div className="flex items-center justify-between gap-1.5">
                     <span
                       className={`text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded border ${ev.badgeColor}`}
@@ -175,16 +253,23 @@ export default function EventFeed() {
                   </div>
 
                   <h4 className="text-xs font-bold text-zinc-200 tracking-tight leading-snug">
-                    {ev.title}
+                    {renderEventTitle(ev, reference)}
                   </h4>
+
+                  {reference?.description && expandedReferenceId === ev.id && (
+                    <p className="text-[11px] text-zinc-300 leading-relaxed whitespace-pre-line border-t border-zinc-800/40 pt-1">
+                      {reference.description}
+                    </p>
+                  )}
 
                   {ev.detail && (
                     <div className="text-[11px] text-zinc-400 leading-relaxed font-sans whitespace-pre-line border-t border-zinc-800/40 pt-1">
                       {formatDetail(ev.detail)}
                     </div>
                   )}
-                </div>
-              ))
+                  </div>
+                );
+              })
             )}
           </div>
         </>

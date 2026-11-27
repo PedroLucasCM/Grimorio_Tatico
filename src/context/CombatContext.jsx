@@ -8,6 +8,7 @@ import { useDice } from './DiceContext.jsx';
 import { formatTime, rollEcosAttributeTest } from '../utils/diceRoller.js';
 import { ECOS_SKILLS, SKILL_TRAINING_TIERS, buildPermanentPassiveEffects } from '../constants/rules.js';
 import { getCanonicalConditionName, normalizeConditionName } from '../constants/conditions.js';
+import { CONSUMABLE_PRESETS, SPELL_PRESETS } from '../constants/presets.js';
 
 const CombatContext = createContext(null);
 
@@ -28,6 +29,21 @@ function getSpellId(spell) {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
+}
+
+function getCombatAbilityPreset(name) {
+  const normalizedName = getSpellId({ name });
+  return SPELL_PRESETS.find((preset) => (
+    getSpellId(preset) === normalizedName
+    || getSpellId({ name: preset.name.split(':').pop().trim() }) === normalizedName
+  ));
+}
+
+function getConsumableDescription(item) {
+  if (item.desc || item.description) return item.desc || item.description;
+  const preset = CONSUMABLE_PRESETS.find((candidate) => getSpellId(candidate) === getSpellId(item));
+  if (preset?.desc) return preset.desc;
+  return `${item.name}: ${item.effectType || 'consumível'}${item.value ? ` (${item.value})` : ''}${item.conditionTarget ? ` — condição: ${item.conditionTarget}` : ''}.`;
 }
 
 function hasCondition(combatant, condition) {
@@ -599,6 +615,12 @@ export function CombatProvider({ children }) {
         badge: 'PV temporários esgotados',
         badgeColor: 'bg-zinc-800 text-zinc-300 border-zinc-700',
         detail: 'Os PV temporários da Forma Selvagem chegaram a 0; os bônus da forma foram removidos.',
+        reference: {
+          name: 'Forma Selvagem',
+          kind: 'ability',
+          description: SPELL_PRESETS.find((spell) => spell.id === 'forma-selvagem')?.desc
+            || 'Concede Defesa e PV temporários e altera os ataques corpo a corpo.',
+        },
       });
     }
 
@@ -676,7 +698,8 @@ export function CombatProvider({ children }) {
 
   const recordSkillCheck = useCallback((combatant, skillId, dc, title) => {
     const result = rollSkillCheck(combatant, skillId, dc);
-    const skillName = ECOS_SKILLS.find((skill) => skill.id === skillId)?.name || skillId;
+    const skill = ECOS_SKILLS.find((item) => item.id === skillId);
+    const skillName = skill?.name || skillId;
     const detail = `Teste de ${skillName} DT ${dc}: ${result.formulaText} — ${result.isSuccess ? 'sucesso' : 'falha'}.`;
     addDiceLog({
       time: formatTime(),
@@ -695,6 +718,11 @@ export function CombatProvider({ children }) {
         ? 'bg-emerald-950 text-emerald-300 border-emerald-800'
         : 'bg-red-950 text-red-300 border-red-800',
       detail,
+      reference: {
+        name: skillName,
+        kind: 'skill',
+        description: skill?.desc || `Perícia utilizada para resolver testes de ${skillName}.`,
+      },
     });
     return result;
   }, [addDiceLog, addFeedEvent]);
@@ -915,6 +943,10 @@ export function CombatProvider({ children }) {
     const target = targetInstanceId ? combat.combatants.find(i => i.instanceId === targetInstanceId) : null;
     const currentTime = formatTime();
     const spellId = getSpellId(spell);
+    if (type === 'spell' && spell?.isCombatAbility && spell.spellType === 'damage' && !target) {
+      showToast('Escolha um alvo para usar esta habilidade.', 'error');
+      return;
+    }
     const addCombatEffect = (instanceId, effect) => {
       setCombat((prev) => ({
         ...prev,
@@ -1199,6 +1231,7 @@ export function CombatProvider({ children }) {
       const effectDamageBonus = getActiveEffectValue(actor, 'damageBonus')
         + (!isRanged ? getActiveEffectValue(actor, 'meleeDamageBonus') : 0);
       let totalDamage = Math.max(0, diceSum + (wildShape ? 0 : baseDmg + classDmgBonus) + effectDamageBonus);
+      let blockReduction = 0;
 
       let hitResultText = "";
       let isHit = true;
@@ -1233,7 +1266,7 @@ export function CombatProvider({ children }) {
         }
 
         if (isHit && activeDefense === 'bloqueio') {
-          const blockReduction = (target.trainedSkills || []).includes('fortitude') ? 5 : 3;
+          blockReduction = (target.trainedSkills || []).includes('fortitude') ? 5 : 3;
           totalDamage = Math.max(0, totalDamage - blockReduction);
           hitResultText += ` [Bloqueio reduziu dano em -${blockReduction}]`;
         }
@@ -1246,10 +1279,14 @@ export function CombatProvider({ children }) {
         + (baseDmg && !wildShape ? `+ ${baseDmg}` : '')
         + (classDmgBonus && !wildShape ? ` + ${classDmgBonus} (Combatente)` : '')
         + (effectDamageBonus ? ` ${effectDamageBonus > 0 ? '+' : ''}${effectDamageBonus} (efeitos)` : '');
+      const physicalResistance = target && isHit ? getActiveEffectValue(target, 'physicalResistance') : 0;
+      const damageAfterResistance = Math.max(0, totalDamage - physicalResistance);
+      const damageRollDisplay = `[${damageRolls.join(', ')}]${rollResult.isCritSuccess ? ' (crítico: dano máximo)' : ''}${wildShape ? ' (Forma Selvagem: 2d12)' : ''}`;
+      const damageCalculation = target && !isHit
+        ? 'Ataque errou: 0 de dano.'
+        : `Dano: ${damageRollDisplay}${baseDmg && !wildShape ? ` + ${baseDmg} (arma)` : ''}${classDmgBonus && !wildShape ? ` + ${classDmgBonus} (Combatente)` : ''}${effectDamageBonus ? ` ${effectDamageBonus > 0 ? '+' : '-'} ${Math.abs(effectDamageBonus)} (efeitos)` : ''}${blockReduction ? ` - ${blockReduction} (Bloqueio)` : ''}${physicalResistance ? ` - ${physicalResistance} (Resistência física)` : ''} = ${damageAfterResistance}.`;
       if (!target || isHit) {
         const maximumDamageLabel = rollResult.isCritSuccess ? ' (Dano máximo)' : '';
-        const physicalResistance = target ? getActiveEffectValue(target, 'physicalResistance') : 0;
-        const damageAfterResistance = Math.max(0, totalDamage - physicalResistance);
         logText += `💥 **Dano:** [${damageRolls.join(', ')}]${maximumDamageLabel} ${dmgBonusStr}${physicalResistance ? ` - ${physicalResistance} Resistência física` : ''} = **${damageAfterResistance}** de Dano`;
       } else {
         logText += `🛡️ **Dano:** Nulo (Ataque bloqueado pela Defesa ${target.defense ?? 10})`;
@@ -1267,17 +1304,21 @@ export function CombatProvider({ children }) {
 
       addFeedEvent({
         type: 'combat',
-        title: `${actor.name} atacou ${target ? target.name : 'sem alvo'}`,
+        title: `${actor.name} atacou ${target ? target.name : 'sem alvo'} com ${weapon.name}`,
         badge: rollResult.isCritSuccess ? 'Crítico!' : (isHit ? 'Acertou' : 'Errou'),
         badgeColor: rollResult.isCritSuccess 
           ? 'bg-amber-950 text-amber-300 border-amber-600'
           : (isHit ? 'bg-emerald-950 text-emerald-400 border-emerald-800' : 'bg-red-950 text-red-400 border-red-800'),
-        detail: `Arma: **${weapon.name}** (${attrKey.toUpperCase()}: ${attrVal})\nTeste: ${rollResult.formulaText} ${isHit ? '(Superou Defesa ' + (target ? target.defense : 10) + ')' : '(Errou Defesa ' + (target ? target.defense : 10) + ')'}\n${isHit ? '💥 Dano: **' + totalDamage + '**' : '🛡️ Ataque Bloqueado pela Defesa'}`
+        detail: `Teste (${attrKey.toUpperCase()}: ${attrVal}): ${rollResult.formulaText} ${isHit ? '(Superou Defesa ' + (target ? target.defense : 10) + ')' : '(Errou Defesa ' + (target ? target.defense : 10) + ')'}`,
+        reference: {
+          name: weapon.name,
+          kind: 'weapon',
+          description: damageCalculation,
+        },
       });
 
       if (target && isHit) {
         alterHp(target.instanceId, -totalDamage, 'physical');
-        const damageAfterResistance = Math.max(0, totalDamage - getActiveEffectValue(target, 'physicalResistance'));
         showToast(rollResult.isCritSuccess 
           ? `💥 CRÍTICO! ${actor.name} acertou ${target.name} com ${damageAfterResistance} de dano!`
           : `💥 ${actor.name} acertou ${target.name} causando ${damageAfterResistance} de dano!`
@@ -1298,7 +1339,7 @@ export function CombatProvider({ children }) {
 
     // 2. MAGIA
     else if (type === 'spell') {
-      const freeNextSpell = actor.freeNextSpell === true;
+      const freeNextSpell = !spell.isCombatAbility && actor.freeNextSpell === true;
       const cost = freeNextSpell ? 0 : (spell.cost ?? 1);
       alterResource(actor.instanceId, -cost);
       if (freeNextSpell) {
@@ -1330,7 +1371,64 @@ export function CombatProvider({ children }) {
         if (spell.spellType === 'damage') totalEffect = Math.max(0, totalEffect);
       };
 
-      if (spell.spellType === 'buff') {
+      if (spell.isCombatAbility && spellId === 'investida-de-ruptura') {
+        const damageRolls = rollDamageDice(1, 6);
+        const damage = damageRolls[0];
+        const strength = actor.attributes?.for ?? 1;
+        const saveDc = 10 + strength;
+        const targetStrength = target.attributes?.for ?? 1;
+        const save = rollEcosAttributeTest(
+          targetStrength,
+          0,
+          hasCondition(target, 'exausto')
+        );
+        const saveSucceeded = !save.isCritFail && (save.isCritSuccess || save.total >= saveDc);
+
+        alterHp(target.instanceId, -damage, 'physical');
+        let effectDescription = `Causou ${damage} de dano contundente. Teste de Força do alvo: ${save.formulaText} vs DT ${saveDc}.`;
+        if (!saveSucceeded) {
+          addCombatEffect(target.instanceId, {
+            id: 'investida-de-ruptura',
+            name: 'Investida de Ruptura',
+            description: 'Deslocamento reduzido pela metade e -2 na Defesa até o início do próximo turno.',
+            durationLabel: 'Até o início do próximo turno',
+            defenseBonus: -2,
+            movementPenalty: 0.5,
+            remainingRounds: 1,
+          });
+          effectDescription += ' Falha: Deslocamento pela metade e -2 na Defesa até o início do próximo turno.';
+        } else {
+          effectDescription += ' Sucesso: nenhum efeito adicional.';
+        }
+
+        addDiceLog({
+          time: currentTime,
+          sides: 6,
+          count: 1,
+          mod: 0,
+          rolls: damageRolls,
+          total: damage,
+          customText: `⚡ **${actor.name}** usou Investida de Ruptura contra **${target.name}**:\nDano contundente: [${damageRolls.join(', ')}] = ${damage}.\nTeste de Força do alvo (DT ${saveDc}): ${save.formulaText} — ${saveSucceeded ? 'sucesso' : 'falha'}.`,
+        });
+        addDiceLog({
+          time: currentTime,
+          sides: 20,
+          count: save.diceCount,
+          mod: save.mod,
+          rolls: save.rolls,
+          total: save.total,
+          customText: `🛡️ **${target.name}** testa Força contra Investida de Ruptura:\n${save.formulaText} vs DT ${saveDc} — ${saveSucceeded ? 'sucesso' : 'falha'}.`,
+        });
+        addFeedEvent({
+          type: 'combat',
+          title: `${actor.name} usou Investida de Ruptura em ${target.name}`,
+          badge: `${damage} dano`,
+          badgeColor: 'bg-amber-950 text-amber-400 border-amber-800',
+          detail: effectDescription,
+          reference: { name: spell.name, kind: 'ability', description: spell.desc || effectDescription },
+        });
+        showToast(`⚡ ${actor.name} atingiu ${target.name} com Investida de Ruptura (${damage} de dano).`);
+      } else if (spell.spellType === 'buff') {
         const selectedTarget = target || actor;
         let effectName = spell.name;
         let effectDescription = spell.desc || '';
@@ -1449,6 +1547,11 @@ export function CombatProvider({ children }) {
             ? 'bg-amber-950 text-amber-300 border-amber-800'
             : 'bg-red-950 text-red-300 border-red-800',
           detail: effectDescription,
+          reference: {
+            name: spell.name,
+            kind: spell.isCombatAbility ? 'ability' : 'spell',
+            description: spell.desc || effectDescription,
+          },
         });
       } else if (isGroup && !isConditionCureSpell) {
         rollSpellEffect();
@@ -1476,7 +1579,12 @@ export function CombatProvider({ children }) {
           title: `${actor.name} conjurou ${spell.name} em área`,
           badge: isHeal ? `+${totalEffect} PV` : `${totalEffect} Dano`,
           badgeColor: isHeal ? 'bg-emerald-950 text-emerald-400 border-emerald-800' : 'bg-purple-950 text-purple-400 border-purple-800',
-          detail: `Alvos: **${targetsList.length} combatentes**\nEfeito: **${totalEffect}** ${isHeal ? 'PV restaurados' : 'de dano'}\nCusto: -${cost} Magia`
+          detail: `Alvos: **${targetsList.length} combatentes**\nEfeito: **${totalEffect}** ${isHeal ? 'PV restaurados' : 'de dano'}\nCusto: -${cost} Magia`,
+          reference: {
+            name: spell.name,
+            kind: spell.isCombatAbility ? 'ability' : 'spell',
+            description: spell.desc || `${spell.name}: ${spell.dice || 'efeito em área'}.`,
+          },
         });
       } else if (isConditionCureSpell) {
         const cureTarget = target || actor;
@@ -1514,6 +1622,11 @@ export function CombatProvider({ children }) {
           badge: conditionToRemove || '+1 PF',
           badgeColor: 'bg-emerald-950 text-emerald-300 border-emerald-800',
           detail: `Alvo: **${cureTarget.name}**\n${effectDetail}`,
+          reference: {
+            name: spell.name,
+            kind: spell.isCombatAbility ? 'ability' : 'spell',
+            description: spell.desc || 'Remove uma condição negativa simples e restaura 1 PF.',
+          },
         });
       } else if (spell.spellType === 'heal') {
         rollSpellEffect();
@@ -1528,7 +1641,12 @@ export function CombatProvider({ children }) {
           title: `✨ ${actor.name} curou ${healTarget.name}`,
           badge: `+${totalEffect} PV`,
           badgeColor: 'bg-emerald-950 text-emerald-400 border-emerald-800',
-          detail: `Magia: **${spell.name}**\nDados: [${spellRolls.join(', ')}] = **+${totalEffect} PV**\nCusto: -${cost} Magia`
+          detail: `Magia: **${spell.name}**\nDados: [${spellRolls.join(', ')}] = **+${totalEffect} PV**\nCusto: -${cost} Magia`,
+          reference: {
+            name: spell.name,
+            kind: spell.isCombatAbility ? 'ability' : 'spell',
+            description: spell.desc || `${spell.name}: restaura ${spell.dice || 'PV'} PV.`,
+          },
         });
       } else {
         // Ataque Mágico (Livro p. 43: Rola-se Xd20 igual ao valor do Intelecto (INT), selecionando o maior)
@@ -1583,7 +1701,12 @@ export function CombatProvider({ children }) {
           badgeColor: rollResult.isCritSuccess
             ? 'bg-amber-950 text-amber-300 border-amber-600'
             : (isHit ? 'bg-purple-950 text-purple-400 border-purple-800' : 'bg-red-950 text-red-400 border-red-800'),
-          detail: `Acerto (INT: ${intVal}): ${rollResult.formulaText}\n${isHit ? 'Dano: **' + totalEffect + '**' + criticalDamageLabel : 'Ataque bloqueado pela Defesa'}\nCusto: -${cost} PF`
+          detail: `Acerto (INT: ${intVal}): ${rollResult.formulaText}\n${isHit ? 'Dano: **' + totalEffect + '**' + criticalDamageLabel : 'Ataque bloqueado pela Defesa'}\nCusto: -${cost} PF`,
+          reference: {
+            name: spell.name,
+            kind: spell.isCombatAbility ? 'ability' : 'spell',
+            description: spell.desc || `${spell.name}: causa ${spell.dice || 'dano'} de dano.`,
+          },
         });
 
         if (target && isHit) {
@@ -1678,7 +1801,12 @@ export function CombatProvider({ children }) {
           title: `🧪 ${actor.name} usou ${item.name}`,
           badge: 'Grupo',
           badgeColor: 'bg-emerald-950 text-emerald-400 border-emerald-800',
-          detail: `Efeito do item aplicado a todos os ${targetGroup.length} combatentes aliados!`
+          detail: `Efeito do item aplicado a todos os ${targetGroup.length} combatentes aliados!`,
+          reference: {
+            name: item.name,
+            kind: 'consumable',
+            description: getConsumableDescription(item),
+          },
         });
       } else {
         const itemTarget = target || actor;
@@ -1793,7 +1921,12 @@ export function CombatProvider({ children }) {
           title: `🧪 ${actor.name} usou ${item.name}`,
           badge: 'Item',
           badgeColor: 'bg-emerald-950 text-emerald-400 border-emerald-800',
-          detail: `Alvo: **${itemTarget.name}**\n${effectDetail}`
+          detail: `Alvo: **${itemTarget.name}**\n${effectDetail}`,
+          reference: {
+            name: item.name,
+            kind: 'consumable',
+            description: getConsumableDescription(item),
+          },
         });
       }
     }
@@ -1822,6 +1955,22 @@ export function CombatProvider({ children }) {
       return;
     }
 
+    const actionName = actionText.split('(')[0].trim();
+    const presetAbility = getCombatAbilityPreset(actionName);
+    if (presetAbility) {
+      if ((c.resourceCurrent ?? 0) < (presetAbility.cost ?? 1) && (c.resourceMax ?? 0) > 0) {
+        if (!window.confirm(`Atenção: ${c.name} só possui ${c.resourceCurrent ?? 0} PF e esta habilidade custa ${presetAbility.cost ?? 1}. Deseja forçar o uso?`)) {
+          return;
+        }
+      }
+      openTargetModal({
+        type: 'spell',
+        actor: c,
+        spell: { ...presetAbility, isCombatAbility: true },
+      });
+      return;
+    }
+
     if (/magia inata/i.test(actionText)) {
       setCombat((prev) => ({
         ...prev,
@@ -1845,6 +1994,11 @@ export function CombatProvider({ children }) {
         badge: 'Próxima magia: 0 PF',
         badgeColor: 'bg-emerald-950 text-emerald-300 border-emerald-800',
         detail: 'A próxima magia conjurada por este personagem não consumirá Pontos de Foco.',
+        reference: {
+          name: 'Magia Inata',
+          kind: 'ability',
+          description: 'A próxima magia conjurada não consumirá Pontos de Foco.',
+        },
       });
       return;
     }
@@ -1898,14 +2052,22 @@ export function CombatProvider({ children }) {
     });
 
     showToast(`${c.name} usou "${actionText.split('(')[0].trim()}"!`);
+    const actionDescription = presetAbility?.desc
+      || actionText.split(':').slice(1).join(':').trim()
+      || actionText;
     addFeedEvent({
       type: 'combat',
-      title: `⚡ ${c.name} usou habilidade`,
+      title: `⚡ ${c.name} usou ${actionName}`,
       badge: rollResult.isCritSuccess ? 'Crítico!' : 'Habilidade',
       badgeColor: rollResult.isCritSuccess ? 'bg-amber-950 text-amber-300 border-amber-600' : 'bg-amber-950 text-amber-400 border-amber-800',
-      detail: `Habilidade: **${actionText.split('(')[0].trim()}**\n${rollDetail}`
+      detail: `Habilidade: **${actionText.split('(')[0].trim()}**\n${rollDetail}`,
+      reference: {
+        name: actionName,
+        kind: 'ability',
+        description: actionDescription,
+      },
     });
-  }, [combat.combatants, addDiceLog, addFeedEvent, showToast]);
+  }, [combat.combatants, addDiceLog, addFeedEvent, showToast, openTargetModal]);
 
   return (
     <CombatContext.Provider

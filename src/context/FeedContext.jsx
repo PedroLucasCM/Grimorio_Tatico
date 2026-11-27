@@ -20,6 +20,7 @@ export function FeedProvider({ children }) {
     type = 'combat',
     title = '',
     detail = '',
+    reference = null,
     badge = '',
     badgeColor = '',
     time = null
@@ -57,6 +58,7 @@ export function FeedProvider({ children }) {
       type,
       title,
       detail,
+      reference: reference?.name && reference?.description ? reference : null,
       badge: badge || defaultBadge,
       badgeColor: badgeColor || defaultBadgeColor,
       time: eventTime

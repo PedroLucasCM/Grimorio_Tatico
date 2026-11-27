@@ -278,6 +278,11 @@ export default function CharacterViewModal() {
       badge,
       badgeColor,
       detail,
+      reference: skill ? {
+        name: skill.name,
+        kind: 'skill',
+        description: skill.desc,
+      } : null,
       time,
     });
   };
