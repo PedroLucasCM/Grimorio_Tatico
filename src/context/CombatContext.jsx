@@ -1,0 +1,1927 @@
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { loadStoredData, saveStoredDataDebounced } from '../utils/storage.js';
+import { generateId } from '../data/initialData.js';
+import { useCharacters } from './CharacterContext.jsx';
+import { useToast } from './ToastContext.jsx';
+import { useFeed } from './FeedContext.jsx';
+import { useDice } from './DiceContext.jsx';
+import { formatTime, rollEcosAttributeTest } from '../utils/diceRoller.js';
+import { ECOS_SKILLS, SKILL_TRAINING_TIERS, buildPermanentPassiveEffects } from '../constants/rules.js';
+import { getCanonicalConditionName, normalizeConditionName } from '../constants/conditions.js';
+
+const CombatContext = createContext(null);
+
+function rollDamageDice(count, sides, useMaximum = false) {
+  return Array.from({ length: count }, () => (
+    useMaximum ? sides : Math.floor(Math.random() * sides) + 1
+  ));
+}
+
+function normalizeCondition(name) {
+  return normalizeConditionName(name);
+}
+
+function getSpellId(spell) {
+  return String(spell?.id || spell?.name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
+function hasCondition(combatant, condition) {
+  const key = normalizeCondition(condition);
+  return (combatant.conditions || []).some((name) => normalizeCondition(name) === key);
+}
+
+function addCondition(combatant, name) {
+  const condition = normalizeCondition(name);
+  if (hasCondition(combatant, condition)) return combatant;
+  const duration = conditionDuration(condition);
+  const next = {
+    ...combatant,
+    conditions: [...(combatant.conditions || []), getCanonicalConditionName(name)],
+    conditionDurations: { ...(combatant.conditionDurations || {}) },
+  };
+  if (duration !== null) next.conditionDurations[condition] = duration;
+  return next;
+}
+
+function removeCondition(combatant, condition) {
+  const key = normalizeCondition(condition);
+  const next = {
+    ...combatant,
+    conditions: (combatant.conditions || []).filter((name) => normalizeCondition(name) !== key),
+    conditionDurations: { ...(combatant.conditionDurations || {}) },
+  };
+  Object.keys(next.conditionDurations).forEach((durationKey) => {
+    if (normalizeCondition(durationKey) === key) delete next.conditionDurations[durationKey];
+  });
+  if (key === 'caido') next.stabilized = false;
+  return next;
+}
+
+function getActiveEffectValue(combatant, key) {
+  return (combatant.activeEffects || []).reduce((total, effect) => total + (effect[key] || 0), 0);
+}
+
+function applyActiveEffect(combatant, effect) {
+  return {
+    ...combatant,
+    activeEffects: [
+      ...(combatant.activeEffects || []).filter((activeEffect) => activeEffect.id !== effect.id),
+      effect,
+    ],
+  };
+}
+
+function isIncapacitated(combatant) {
+  return ['caido', 'paralisado', 'petrificado', 'inconsciente', 'enlouquecido', 'morto', 'atordoado']
+    .some((condition) => hasCondition(combatant, condition));
+}
+
+function actionBlockReason(combatant, actionType) {
+  if (isIncapacitated(combatant)) return 'não pode agir devido às condições atuais';
+  if (actionType === 'spell' && hasCondition(combatant, 'silenciado')) {
+    return 'está Silenciado e não pode conjurar magias';
+  }
+  return '';
+}
+
+function isRangedAttack(weapon) {
+  const range = String(weapon.range || weapon.rangeType || '').toLowerCase();
+  const name = String(weapon.name || '').toLowerCase();
+  return ['ranged', 'distancia', 'distância', 'longa'].some((value) => range.includes(value))
+    || /arco|besta|fund[aã]o|arma de fogo/.test(name);
+}
+
+function isUnprepared(combatant) {
+  const conditions = (combatant.conditions || []).map(normalizeCondition);
+  return combatant.isSurprised === true
+    || combatant.surprised === true
+    || conditions.some((condition) => ['desprevenido', 'surpreso', 'surpreendido', 'surpresa'].includes(condition));
+}
+
+function hasProtection(combatant) {
+  const armor = normalizeCondition(combatant.armor);
+  const hasArmor = armor !== '' && armor !== 'none' && armor !== 'sem armadura';
+  const hasShield = (combatant.weapons || []).some((weapon) => /escudo|protecao|proteção/i.test(weapon.name || ''));
+  return hasArmor || hasShield;
+}
+
+function conditionDuration(condition) {
+  const durationDice = {
+    cegueira: [1, 4],
+    paralisia: [1, 3],
+    veneno: [1, 6],
+    silencio: [1, 4],
+    tontura: [1, 4],
+    queimando: [1, 4],
+    inconsciente: [1, 4],
+  }[condition];
+  if (!durationDice) return null;
+  const [count, sides] = durationDice;
+  return rollDamageDice(count, sides).reduce((sum, roll) => sum + roll, 0);
+}
+
+function rollSkillCheck(combatant, skillId, dc = 0) {
+  const skill = ECOS_SKILLS.find((item) => item.id === skillId);
+  const attributeKey = {
+    FOR: 'for',
+    AGI: 'agi',
+    INT: 'int',
+    VIG: 'vig',
+    PRE: 'pre',
+  }[skill?.attr] || 'pre';
+  const attributeValue = combatant.attributes?.[attributeKey] ?? 1;
+  const isTrained = (combatant.trainedSkills || []).includes(skillId);
+  const isResistance = ['fortitude', 'reflexos', 'vontade'].includes(skillId);
+  let modifier = isTrained ? SKILL_TRAINING_TIERS.treinado.bonus : 0;
+  if (skillId === 'furtividade') modifier += getActiveEffectValue(combatant, 'stealthBonus');
+  if (hasCondition(combatant, 'perturbado')) modifier -= 2;
+  if (isResistance && hasCondition(combatant, 'envenenado')) modifier -= 2;
+
+  const isExhausted = hasCondition(combatant, 'exausto')
+    || (combatant.resourceCurrent === 0 && (combatant.resourceMax ?? 0) > 0);
+  const result = rollEcosAttributeTest(attributeValue, modifier, isExhausted);
+  const automaticFailure = hasCondition(combatant, 'inconsciente')
+    && ['fortitude', 'reflexos'].includes(skillId);
+  return {
+    ...result,
+    modifier,
+    isTrained,
+    automaticFailure,
+    isSuccess: !automaticFailure && (result.isCritSuccess || (!result.isCritFail && result.total >= dc)),
+  };
+}
+
+export function CombatProvider({ children }) {
+  const { characters, updateCombatantEffects } = useCharacters();
+  const { showToast } = useToast();
+  const { addFeedEvent } = useFeed();
+  const { addDiceLog } = useDice();
+
+  const [selectedForCombat, setSelectedForCombat] = useState(() => {
+    const saved = loadStoredData();
+    return saved?.selectedForCombat || [];
+  });
+
+  const [combat, setCombat] = useState(() => {
+    const saved = loadStoredData();
+    return saved?.combat || {
+      active: false,
+      round: 1,
+      turnIndex: 0,
+      combatants: []
+    };
+  });
+
+  const [pendingAction, setPendingAction] = useState(null);
+
+  // Persiste estado de combate
+  useEffect(() => {
+    const current = loadStoredData() || {};
+    saveStoredDataDebounced({
+      ...current,
+      selectedForCombat,
+      combat
+    });
+  }, [selectedForCombat, combat]);
+
+  useEffect(() => {
+    updateCombatantEffects(combat.combatants);
+  }, [combat.combatants, updateCombatantEffects]);
+
+  const toggleSelectForCombat = useCallback((id) => {
+    setSelectedForCombat(prev => 
+      prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id]
+    );
+  }, []);
+
+  const selectAllForCombat = useCallback((select) => {
+    if (select) {
+      setSelectedForCombat(characters.map(c => c.id));
+    } else {
+      setSelectedForCombat([]);
+    }
+  }, [characters]);
+
+  const startCombat = useCallback(() => {
+    if (selectedForCombat.length === 0) {
+      showToast("Selecione pelo menos 1 personagem para o combate!", "error");
+      return;
+    }
+
+    const combatants = [];
+
+    selectedForCombat.forEach(id => {
+      const template = characters.find(c => c.id === id);
+      if (!template) return;
+
+      const d20 = Math.floor(Math.random() * 20) + 1;
+      const totalInit = d20 + (template.initBonus || 0);
+      const humanityCurrent = template.humanityCurrent ?? template.humanityMax ?? 100;
+      const initialConditions = Array.isArray(template.conditions) ? [...template.conditions] : [];
+      if (humanityCurrent === 0 && !hasCondition({ conditions: initialConditions }, 'enlouquecido')) {
+        initialConditions.push('Enlouquecido');
+      }
+      const generatedPassiveEffects = buildPermanentPassiveEffects(
+        template.race,
+        template.characterClass,
+        template.lineage,
+        template.god
+      );
+      const passiveEffects = [
+        ...generatedPassiveEffects,
+        ...(Array.isArray(template.passiveEffects) ? template.passiveEffects : [])
+          .filter((saved) => !generatedPassiveEffects.some((generated) => generated.name === saved.name)),
+      ];
+      const persistentCombatEffects = (template.activeEffects || [])
+        .filter((effect) => effect.id === 'magia-inata');
+
+      combatants.push({
+        id: template.id,
+        instanceId: generateId(),
+        name: template.name,
+        type: template.type,
+        race: template.race || 'Humano',
+        characterClass: template.characterClass || 'Combatente',
+        lineage: template.lineage || '',
+        god: template.god || 'nenhum',
+        hpMax: template.hpMax,
+        hpCurrent: template.hpMax,
+        defense: template.defense ?? 10,
+        initBonus: template.initBonus,
+        resourceMax: template.resourceMax ?? 4,
+        resourceCurrent: template.resourceMax ?? 4,
+        humanityMax: template.humanityMax ?? 100,
+        humanityCurrent,
+        movement: template.movement ?? 6,
+        armor: template.armor ?? 'none',
+        attributes: template.attributes,
+        trainedSkills: Array.isArray(template.trainedSkills) ? [...template.trainedSkills] : [],
+        rolledInit: totalInit,
+        diceResult: d20,
+        conditions: initialConditions,
+        conditionDurations: {},
+        activeEffects: [...persistentCombatEffects],
+        temporaryHp: 0,
+        freeNextSpell: template.freeNextSpell === true,
+        longRestAbilitiesUsed: Array.isArray(template.longRestAbilitiesUsed)
+          ? [...template.longRestAbilitiesUsed]
+          : [],
+        fallsThisCombat: 0,
+        stabilized: false,
+        reactionsRemaining: 1,
+        notes: template.notes,
+        weapons: Array.isArray(template.weapons) ? JSON.parse(JSON.stringify(template.weapons)) : [],
+        spells: Array.isArray(template.spells) ? JSON.parse(JSON.stringify(template.spells)) : [],
+        consumables: Array.isArray(template.consumables) ? JSON.parse(JSON.stringify(template.consumables)) : [],
+        passiveEffects,
+        skills: template.skills || ''
+      });
+    });
+
+    combatants.sort((a, b) => {
+      if (b.rolledInit !== a.rolledInit) {
+        return b.rolledInit - a.rolledInit;
+      }
+      const agiA = a.attributes?.agi ?? a.attributes?.des ?? 1;
+      const agiB = b.attributes?.agi ?? b.attributes?.des ?? 1;
+      return agiB - agiA;
+    });
+
+    setCombat({
+      active: true,
+      round: 1,
+      turnIndex: 0,
+      combatants
+    });
+
+    showToast("Iniciativa rolada! Combate iniciado.");
+    addFeedEvent({
+      type: 'turn',
+      title: 'Combate Iniciado',
+      detail: `Iniciativa rolada para ${combatants.length} combatentes. 1ª Rodada iniciada! Primeiro a agir: **${combatants[0].name}** (Iniciativa: ${combatants[0].rolledInit}).`,
+      badge: 'Início',
+      badgeColor: 'bg-red-950 text-red-400 border-red-800'
+    });
+  }, [selectedForCombat, characters, showToast, addFeedEvent]);
+
+  const endCombat = useCallback(() => {
+    if (window.confirm("Encerrar o combate atual? O estado do combate será apagado.")) {
+      updateCombatantEffects(combat.combatants.map((combatant) => ({
+        ...combatant,
+        activeEffects: (combatant.activeEffects || []).filter((effect) => effect.id === 'magia-inata'),
+        temporaryHp: 0,
+      })));
+      setCombat({
+        active: false,
+        round: 1,
+        turnIndex: 0,
+        combatants: []
+      });
+      showToast("Combate encerrado.");
+      addFeedEvent({
+        type: 'turn',
+        title: 'Combate Finalizado',
+        detail: 'O encontro de combate foi finalizado pelo mestre.',
+        badge: 'Fim',
+        badgeColor: 'bg-zinc-800 text-zinc-400 border-zinc-700'
+      });
+    }
+  }, [combat.combatants, updateCombatantEffects, showToast, addFeedEvent]);
+
+  const nextTurn = useCallback(() => {
+    if (!combat.active || combat.combatants.length === 0) return;
+
+    let nextIndex = combat.turnIndex + 1;
+    let nextRound = combat.round;
+    const startsNewRound = nextIndex >= combat.combatants.length;
+
+    if (startsNewRound) {
+      nextIndex = 0;
+      nextRound++;
+      showToast(`Nova Rodada: Rodada ${nextRound}!`);
+      addFeedEvent({
+        type: 'turn',
+        title: `Nova Rodada: Rodada ${nextRound}`,
+        detail: `Iniciando a rodada ${nextRound} do combate.`,
+        badge: `Rodada ${nextRound}`,
+        badgeColor: 'bg-red-950 text-red-400 border-red-800'
+      });
+    }
+
+    const combatants = combat.combatants.map((combatant) => {
+      if (!startsNewRound || hasCondition(combatant, 'morto')) return combatant;
+
+      const updated = {
+        ...combatant,
+        conditions: [...(combatant.conditions || [])],
+        conditionDurations: { ...(combatant.conditionDurations || {}) },
+        activeEffects: [...(combatant.activeEffects || [])],
+        reactionsRemaining: 1,
+      };
+
+      const damageAtRoundStart = [];
+      if (hasCondition(updated, 'sangramento')) damageAtRoundStart.push(['Sangramento', 6]);
+      if (hasCondition(updated, 'veneno')) damageAtRoundStart.push(['Veneno', 4]);
+      if (hasCondition(updated, 'queimando')) damageAtRoundStart.push(['Queimando', 6]);
+
+      let totalDamage = 0;
+      damageAtRoundStart.forEach(([condition, dieSides]) => {
+        const damage = Math.floor(Math.random() * dieSides) + 1;
+        totalDamage += damage;
+        addDiceLog({
+          time: formatTime(),
+          sides: dieSides,
+          count: 1,
+          mod: 0,
+          rolls: [damage],
+          total: damage,
+          customText: `🩸 **${updated.name}** sofre ${damage} de dano de ${condition} no início da rodada.`,
+        });
+        addFeedEvent({
+          type: 'condition',
+          title: `${condition}: ${updated.name}`,
+          badge: `-${damage} PV`,
+          badgeColor: 'bg-red-950 text-red-300 border-red-800',
+          detail: `Dano contínuo de ${condition}: **1d${dieSides} = ${damage}** PV.`,
+        });
+      });
+
+      if (totalDamage > 0) {
+        updated.hpCurrent = Math.max(0, updated.hpCurrent - totalDamage);
+        if (hasCondition(updated, 'inconsciente')) {
+          Object.assign(updated, removeCondition(updated, 'inconsciente'));
+        }
+        if (hasCondition(updated, 'sangrando') && updated.hpCurrent === 0 && !hasCondition(updated, 'inconsciente')) {
+          Object.assign(updated, addCondition(updated, 'Inconsciente'));
+        }
+      }
+
+      if (updated.hpCurrent === 0 && !hasCondition(updated, 'caido')) {
+        Object.assign(updated, addCondition(updated, 'Caído'));
+        updated.fallsThisCombat = (updated.fallsThisCombat || 0) + 1;
+        updated.stabilized = false;
+        addFeedEvent({
+          type: 'condition',
+          title: `${updated.name} caiu a 0 PV`,
+          badge: 'Caído',
+          badgeColor: 'bg-red-950 text-red-300 border-red-800',
+          detail: 'Teste de Vontade DT 15 no início de cada rodada até recuperar PV ou ser estabilizado.',
+        });
+      }
+
+      if (updated.hpCurrent === 0 && hasCondition(updated, 'caido') && !updated.stabilized) {
+        const deathCheck = rollSkillCheck(updated, 'vontade', 15);
+        const detail = `Teste de Vontade DT 15: ${deathCheck.formulaText} — ${deathCheck.isSuccess ? 'sobrevive por mais uma rodada' : 'falhou e morreu'}.`;
+        addDiceLog({
+          time: formatTime(),
+          sides: 20,
+          count: deathCheck.diceCount,
+          mod: deathCheck.modifier,
+          rolls: deathCheck.rolls,
+          total: deathCheck.total,
+          customText: `💀 **${updated.name}** — ${detail}`,
+        });
+        if (deathCheck.isSuccess) {
+          addFeedEvent({
+            type: 'condition',
+            title: `${updated.name} resistiu à morte`,
+            badge: `Vontade ${deathCheck.total}`,
+            badgeColor: 'bg-amber-950 text-amber-300 border-amber-700',
+            detail,
+          });
+        } else {
+          Object.assign(updated, addCondition(updated, 'Morto'));
+          addFeedEvent({
+            type: 'condition',
+            title: `${updated.name} morreu`,
+            badge: 'Morto',
+            badgeColor: 'bg-black text-zinc-300 border-zinc-700',
+            detail,
+          });
+        }
+      }
+
+      Object.entries(updated.conditionDurations).forEach(([condition, remaining]) => {
+        const nextRemaining = remaining - 1;
+        if (nextRemaining <= 0) {
+          updated.conditions = updated.conditions.filter((name) => normalizeCondition(name) !== condition);
+          delete updated.conditionDurations[condition];
+          addFeedEvent({
+            type: 'condition',
+            title: `Condição encerrada: ${updated.name}`,
+            badge: condition,
+            detail: `A duração de **${condition}** terminou.`,
+          });
+        } else {
+          updated.conditionDurations[condition] = nextRemaining;
+        }
+      });
+
+      updated.activeEffects = updated.activeEffects.flatMap((effect) => {
+        if (effect.remainingRounds === undefined || effect.remainingRounds === null) return [effect];
+        const remainingRounds = effect.remainingRounds - 1;
+        if (remainingRounds <= 0) {
+          addFeedEvent({
+            type: 'condition',
+            title: `Efeito encerrado: ${updated.name}`,
+            badge: effect.name,
+            detail: `O efeito de **${effect.name}** terminou.`,
+          });
+          return [];
+        }
+        return [{ ...effect, remainingRounds }];
+      });
+
+      return updated;
+    });
+
+    const activeChar = combatants[nextIndex];
+    if (activeChar) {
+      addFeedEvent({
+        type: 'turn',
+        title: `Turno de ${activeChar.name}`,
+        detail: `Iniciativa: ${activeChar.rolledInit} | HP: ${activeChar.hpCurrent}/${activeChar.hpMax}`,
+        badge: 'Turno',
+        badgeColor: 'bg-amber-950 text-amber-400 border-amber-800'
+      });
+    }
+
+    setCombat({ ...combat, round: nextRound, turnIndex: nextIndex, combatants });
+  }, [combat, showToast, addFeedEvent, addDiceLog]);
+
+  const prevTurn = useCallback(() => {
+    if (!combat.active || combat.combatants.length === 0) return;
+
+    setCombat(prev => {
+      let prevIndex = prev.turnIndex - 1;
+      let prevRound = prev.round;
+
+      if (prevIndex < 0) {
+        if (prevRound > 1) {
+          prevRound--;
+          prevIndex = prev.combatants.length - 1;
+        } else {
+          prevIndex = 0;
+        }
+      }
+
+      return {
+        ...prev,
+        round: prevRound,
+        turnIndex: prevIndex
+      };
+    });
+  }, [combat.active, combat.combatants.length]);
+
+  const alterHp = useCallback((instanceId, delta, damageType = 'untyped', absorbTemporaryHp = true) => {
+    const target = combat.combatants.find((item) => item.instanceId === instanceId);
+    if (!target || hasCondition(target, 'morto')) return;
+
+    const physicalResistance = damageType === 'physical'
+      ? getActiveEffectValue(target, 'physicalResistance')
+      : 0;
+    const damageAfterResistance = delta < 0 ? Math.max(0, -delta - physicalResistance) : 0;
+    const temporaryHp = target.temporaryHp || 0;
+    const absorbedByTemporaryHp = absorbTemporaryHp
+      ? Math.min(temporaryHp, damageAfterResistance)
+      : 0;
+    const hpDamage = damageAfterResistance - absorbedByTemporaryHp;
+    const effectiveDelta = delta < 0 ? -hpDamage : delta;
+    const nextTemporaryHp = temporaryHp - absorbedByTemporaryHp;
+    const formEnded = temporaryHp > 0 && nextTemporaryHp === 0;
+
+    let updated = {
+      ...target,
+      hpCurrent: Math.max(0, Math.min(target.hpMax, target.hpCurrent + effectiveDelta)),
+      temporaryHp: nextTemporaryHp,
+      activeEffects: formEnded
+        ? (target.activeEffects || []).filter((effect) => effect.id !== 'forma-selvagem')
+        : [...(target.activeEffects || [])],
+      conditions: [...(target.conditions || [])],
+      conditionDurations: { ...(target.conditionDurations || {}) },
+    };
+    const tookDamage = effectiveDelta < 0;
+    if (tookDamage && hasCondition(updated, 'inconsciente')) {
+      updated = removeCondition(updated, 'inconsciente');
+    }
+
+    if (updated.hpCurrent === 0 && target.hpCurrent > 0) {
+      updated = addCondition(updated, 'Caído');
+      updated.fallsThisCombat = (target.fallsThisCombat || 0) + 1;
+      updated.stabilized = false;
+
+      const deathCheck = rollSkillCheck(updated, 'vontade', 15);
+      const detail = `Teste de Vontade DT 15 ao cair: ${deathCheck.formulaText} — ${deathCheck.isSuccess ? 'sobrevive e repetirá o teste por rodada' : 'falhou e morreu'}.`;
+      addDiceLog({
+        time: formatTime(),
+        sides: 20,
+        count: deathCheck.diceCount,
+        mod: deathCheck.modifier,
+        rolls: deathCheck.rolls,
+        total: deathCheck.total,
+        customText: `💀 **${updated.name}** — ${detail}`,
+      });
+      if (deathCheck.isSuccess) {
+        addFeedEvent({
+          type: 'condition',
+          title: `${updated.name} caiu a 0 PV e resistiu`,
+          badge: `Vontade ${deathCheck.total}`,
+          badgeColor: 'bg-amber-950 text-amber-300 border-amber-700',
+          detail,
+        });
+      } else {
+        updated = addCondition(updated, 'Morto');
+        addFeedEvent({
+          type: 'condition',
+          title: `${updated.name} morreu`,
+          badge: 'Morto',
+          badgeColor: 'bg-black text-zinc-300 border-zinc-700',
+          detail,
+        });
+      }
+    } else if (updated.hpCurrent > 0) {
+      updated = removeCondition(updated, 'caido');
+      updated.stabilized = false;
+    }
+    if (tookDamage && -effectiveDelta > target.hpMax / 2) {
+      updated = addCondition(updated, 'Inconsciente');
+    }
+
+    if (formEnded) {
+      addFeedEvent({
+        type: 'spell',
+        title: `Forma Selvagem terminou: ${target.name}`,
+        badge: 'PV temporários esgotados',
+        badgeColor: 'bg-zinc-800 text-zinc-300 border-zinc-700',
+        detail: 'Os PV temporários da Forma Selvagem chegaram a 0; os bônus da forma foram removidos.',
+      });
+    }
+
+    setCombat((prev) => ({
+      ...prev,
+      combatants: prev.combatants.map((item) => item.instanceId === instanceId
+        ? {
+            ...item,
+            hpCurrent: Math.max(0, Math.min(item.hpMax, item.hpCurrent + effectiveDelta)),
+            temporaryHp: nextTemporaryHp,
+            activeEffects: updated.activeEffects,
+            conditions: updated.conditions,
+            conditionDurations: updated.conditionDurations,
+            fallsThisCombat: updated.fallsThisCombat,
+            stabilized: updated.stabilized,
+          }
+        : item),
+    }));
+  }, [combat.combatants, addFeedEvent, addDiceLog]);
+
+  const setHpDirect = useCallback((instanceId, value) => {
+    const val = parseInt(value);
+    const target = combat.combatants.find((item) => item.instanceId === instanceId);
+    if (!target || isNaN(val)) return;
+    const nextHp = Math.max(0, Math.min(target.hpMax, val));
+    alterHp(instanceId, nextHp - target.hpCurrent, 'untyped', false);
+  }, [combat.combatants, alterHp]);
+
+  const alterResource = useCallback((instanceId, delta) => {
+    const target = combat.combatants.find((item) => item.instanceId === instanceId);
+    if (!target) return;
+    const maxRes = target.resourceMax || 5;
+    const newRes = Math.max(0, Math.min(maxRes, (target.resourceCurrent ?? maxRes) + delta));
+    let updated = { ...target, resourceCurrent: newRes, conditions: [...(target.conditions || [])] };
+
+    if (newRes === 0 && maxRes > 0 && !hasCondition(updated, 'exausto')) {
+      updated = addCondition(updated, 'Exausto');
+      addFeedEvent({
+        type: 'condition',
+        title: `😫 ${target.name} ficou Exausto!`,
+        badge: 'Exausto',
+        badgeColor: 'bg-amber-950 text-amber-300 border-amber-700',
+        detail: `Pontos de Foco de **${target.name}** chegaram a 0. Condição **Exausto** ativada (-1 dado em todos os testes).`
+      });
+    } else if (newRes > 0 && hasCondition(updated, 'exausto')) {
+      updated = removeCondition(updated, 'exausto');
+    }
+
+    setCombat((prev) => ({
+      ...prev,
+      combatants: prev.combatants.map((item) => item.instanceId === instanceId
+        ? { ...item, resourceCurrent: newRes, conditions: updated.conditions }
+        : item),
+    }));
+  }, [combat.combatants, addFeedEvent]);
+
+  const setResourceDirect = useCallback((instanceId, value) => {
+    const val = parseInt(value);
+    setCombat(prev => {
+      const updated = prev.combatants.map(c => {
+        if (c.instanceId !== instanceId) return c;
+        const maxRes = c.resourceMax || 5;
+        const newRes = isNaN(val) ? 0 : Math.max(0, Math.min(maxRes, val));
+        let next = { ...c, resourceCurrent: newRes, conditions: [...(c.conditions || [])] };
+        if (newRes === 0 && maxRes > 0 && !hasCondition(next, 'exausto')) {
+          next = addCondition(next, 'Exausto');
+        } else if (newRes > 0 && hasCondition(next, 'exausto')) {
+          next = removeCondition(next, 'exausto');
+        }
+        return next;
+      });
+      return { ...prev, combatants: updated };
+    });
+  }, []);
+
+  const recordSkillCheck = useCallback((combatant, skillId, dc, title) => {
+    const result = rollSkillCheck(combatant, skillId, dc);
+    const skillName = ECOS_SKILLS.find((skill) => skill.id === skillId)?.name || skillId;
+    const detail = `Teste de ${skillName} DT ${dc}: ${result.formulaText} — ${result.isSuccess ? 'sucesso' : 'falha'}.`;
+    addDiceLog({
+      time: formatTime(),
+      sides: 20,
+      count: result.diceCount,
+      mod: result.modifier,
+      rolls: result.rolls,
+      total: result.total,
+      customText: `🎲 **${combatant.name}** — ${detail}`,
+    });
+    addFeedEvent({
+      type: 'combat',
+      title,
+      badge: result.isSuccess ? 'Sucesso' : 'Falha',
+      badgeColor: result.isSuccess
+        ? 'bg-emerald-950 text-emerald-300 border-emerald-800'
+        : 'bg-red-950 text-red-300 border-red-800',
+      detail,
+    });
+    return result;
+  }, [addDiceLog, addFeedEvent]);
+
+  const recordAttributeCheck = useCallback((combatant, attributeKey, dc, title) => {
+    const modifier = hasCondition(combatant, 'perturbado') ? -2 : 0;
+    const isExhausted = hasCondition(combatant, 'exausto')
+      || (combatant.resourceCurrent === 0 && (combatant.resourceMax ?? 0) > 0);
+    const result = rollEcosAttributeTest(combatant.attributes?.[attributeKey] ?? 1, modifier, isExhausted);
+    const isSuccess = result.isCritSuccess || (!result.isCritFail && result.total >= dc);
+    const attributeName = { for: 'Força', agi: 'Agilidade', int: 'Intelecto', vig: 'Vigor', pre: 'Presença' }[attributeKey];
+    const detail = `Teste de ${attributeName} DT ${dc}: ${result.formulaText} — ${isSuccess ? 'sucesso' : 'falha'}.`;
+    addDiceLog({
+      time: formatTime(),
+      sides: 20,
+      count: result.diceCount,
+      mod: modifier,
+      rolls: result.rolls,
+      total: result.total,
+      customText: `🎲 **${combatant.name}** — ${detail}`,
+    });
+    addFeedEvent({
+      type: 'combat',
+      title,
+      badge: isSuccess ? 'Sucesso' : 'Falha',
+      badgeColor: isSuccess
+        ? 'bg-emerald-950 text-emerald-300 border-emerald-800'
+        : 'bg-red-950 text-red-300 border-red-800',
+      detail,
+    });
+    return { ...result, isSuccess };
+  }, [addDiceLog, addFeedEvent]);
+
+  const stabilizeCombatant = useCallback((actorId, targetId) => {
+    const actor = combat.combatants.find((item) => item.instanceId === actorId);
+    const target = combat.combatants.find((item) => item.instanceId === targetId);
+    if (!actor || !target || !hasCondition(target, 'caido') || hasCondition(target, 'morto')) return;
+    if (isIncapacitated(actor)) {
+      showToast(`${actor.name} não pode agir devido às condições atuais.`, 'error');
+      return;
+    }
+
+    const dc = 20 + Math.max(0, (target.fallsThisCombat || 1) - 1) * 5;
+    const result = recordSkillCheck(actor, 'medicina', dc, `${actor.name} tenta estabilizar ${target.name}`);
+    if (!result.isSuccess) {
+      showToast(`Falha ao estabilizar ${target.name} (DT ${dc}).`, 'error');
+      return;
+    }
+
+    setCombat((prev) => ({
+      ...prev,
+      combatants: prev.combatants.map((item) => item.instanceId === targetId
+        ? { ...item, stabilized: true }
+        : item),
+    }));
+    showToast(`${target.name} foi estabilizado e não precisará repetir o teste de Vontade.`);
+  }, [combat.combatants, recordSkillCheck, showToast]);
+
+  const calmCombatant = useCallback((actorId, targetId) => {
+    const actor = combat.combatants.find((item) => item.instanceId === actorId);
+    const target = combat.combatants.find((item) => item.instanceId === targetId);
+    if (!actor || !target || !hasCondition(target, 'perturbado') || isIncapacitated(actor)) return;
+    const result = recordSkillCheck(actor, 'vontade', 15, `${actor.name} tenta acalmar ${target.name}`);
+    if (result.isSuccess) {
+      setCombat((prev) => ({
+        ...prev,
+        combatants: prev.combatants.map((item) => item.instanceId === targetId
+          ? removeCondition(item, 'perturbado')
+          : item),
+      }));
+      showToast(`${target.name} foi acalmado.`);
+    } else {
+      showToast(`${actor.name} não conseguiu acalmar ${target.name}.`, 'error');
+    }
+  }, [combat.combatants, recordSkillCheck, showToast]);
+
+  const calmMadness = useCallback((actorId, targetId) => {
+    const actor = combat.combatants.find((item) => item.instanceId === actorId);
+    const target = combat.combatants.find((item) => item.instanceId === targetId);
+    if (!actor || !target || !hasCondition(target, 'enlouquecido') || isIncapacitated(actor)) return;
+    const result = recordSkillCheck(actor, 'diplomacia', 20, `${actor.name} tenta reorientar ${target.name}`);
+    if (result.isSuccess) {
+      setCombat((prev) => ({
+        ...prev,
+        combatants: prev.combatants.map((item) => item.instanceId === targetId
+          ? removeCondition(item, 'enlouquecido')
+          : item),
+      }));
+      showToast(`${target.name} foi reorientado por ${actor.name}.`);
+    } else {
+      showToast(`${actor.name} não conseguiu reorientar ${target.name}.`, 'error');
+    }
+  }, [combat.combatants, recordSkillCheck, showToast]);
+
+  const stopBleeding = useCallback((actorId, targetId) => {
+    const actor = combat.combatants.find((item) => item.instanceId === actorId);
+    const target = combat.combatants.find((item) => item.instanceId === targetId);
+    if (!actor || !target || !hasCondition(target, 'sangrando') || isIncapacitated(actor)) return;
+    const result = recordSkillCheck(actor, 'medicina', 15, `${actor.name} tenta estancar o sangramento de ${target.name}`);
+    if (result.isSuccess) {
+      setCombat((prev) => ({
+        ...prev,
+        combatants: prev.combatants.map((item) => item.instanceId === targetId
+          ? removeCondition(item, 'sangrando')
+          : item),
+      }));
+      showToast(`O sangramento de ${target.name} foi estancado.`);
+    } else {
+      showToast(`Falha ao estancar o sangramento de ${target.name}.`, 'error');
+    }
+  }, [combat.combatants, recordSkillCheck, showToast]);
+
+  const extinguishFire = useCallback((actorId, targetId) => {
+    const actor = combat.combatants.find((item) => item.instanceId === actorId);
+    const target = combat.combatants.find((item) => item.instanceId === targetId);
+    if (!actor || !target || !hasCondition(target, 'queimando') || isIncapacitated(actor)) return;
+    const result = recordAttributeCheck(actor, 'agi', 12, `${actor.name} tenta apagar as chamas de ${target.name}`);
+    if (result.isSuccess) {
+      setCombat((prev) => ({
+        ...prev,
+        combatants: prev.combatants.map((item) => item.instanceId === targetId
+          ? removeCondition(item, 'queimando')
+          : item),
+      }));
+      showToast(`As chamas de ${target.name} foram apagadas.`);
+    } else {
+      showToast(`Falha ao apagar as chamas de ${target.name}.`, 'error');
+    }
+  }, [combat.combatants, recordAttributeCheck, showToast]);
+
+  const wakeCombatant = useCallback((actorId, targetId) => {
+    const actor = combat.combatants.find((item) => item.instanceId === actorId);
+    const target = combat.combatants.find((item) => item.instanceId === targetId);
+    if (!actor || !target || !hasCondition(target, 'inconsciente') || isIncapacitated(actor)) return;
+    setCombat((prev) => ({
+      ...prev,
+      combatants: prev.combatants.map((item) => item.instanceId === targetId
+        ? removeCondition(item, 'inconsciente')
+        : item),
+    }));
+    showToast(`${actor.name} acordou ${target.name}.`);
+  }, [combat.combatants, showToast]);
+
+  const updateCombatantInit = useCallback((instanceId, value) => {
+    const val = parseInt(value) || 0;
+    setCombat(prev => {
+      const updated = prev.combatants.map(c => 
+        c.instanceId === instanceId ? { ...c, rolledInit: val } : c
+      );
+      updated.sort((a, b) => b.rolledInit - a.rolledInit);
+      return { ...prev, combatants: updated };
+    });
+  }, []);
+
+  const toggleCondition = useCallback((instanceId, condName) => {
+    const target = combat.combatants.find((item) => item.instanceId === instanceId);
+    if (!target) return;
+    const wasPresent = hasCondition(target, normalizeCondition(condName));
+    const updated = wasPresent ? removeCondition(target, condName) : addCondition(target, condName);
+
+    setCombat((prev) => ({
+      ...prev,
+      combatants: prev.combatants.map((item) => item.instanceId === instanceId
+        ? {
+            ...item,
+            conditions: updated.conditions,
+            conditionDurations: updated.conditionDurations,
+            stabilized: updated.stabilized,
+          }
+        : item),
+    }));
+    addFeedEvent({
+      type: 'condition',
+      title: `Status: ${target.name}`,
+      badge: condName,
+      badgeColor: 'bg-zinc-800 text-zinc-300 border-zinc-700',
+      detail: `${!wasPresent ? 'Recebeu' : 'Removeu'} a condição **${condName}**${!wasPresent && updated.conditionDurations?.[normalizeCondition(condName)] ? ` por ${updated.conditionDurations[normalizeCondition(condName)]} rodada(s)` : ''}.`
+    });
+  }, [combat.combatants, addFeedEvent]);
+
+  const applyCondition = useCallback((instanceId, condName) => {
+    const target = combat.combatants.find((item) => item.instanceId === instanceId);
+    if (!target || hasCondition(target, normalizeCondition(condName))) return;
+    const updated = addCondition(target, condName);
+    setCombat((prev) => ({
+      ...prev,
+      combatants: prev.combatants.map((item) => item.instanceId === instanceId
+        ? {
+            ...item,
+            conditions: updated.conditions,
+            conditionDurations: updated.conditionDurations,
+          }
+        : item),
+    }));
+    addFeedEvent({
+      type: 'condition',
+      title: `Status aplicado: ${target.name}`,
+      badge: condName,
+      badgeColor: 'bg-zinc-800 text-zinc-300 border-zinc-700',
+      detail: `Recebeu a condição **${condName}**${updated.conditionDurations?.[normalizeCondition(condName)] ? ` por ${updated.conditionDurations[normalizeCondition(condName)]} rodada(s)` : ''}.`,
+    });
+  }, [combat.combatants, addFeedEvent]);
+
+  // Modais de Ação e Targeting
+  const openTargetModal = useCallback((actionData) => {
+    setPendingAction(actionData);
+  }, []);
+
+  const closeTargetModal = useCallback(() => {
+    setPendingAction(null);
+  }, []);
+
+  const executePendingAction = useCallback((targetInstanceId, isGroup = false, options = {}) => {
+    if (!pendingAction) return;
+
+    const { type, actor: queuedActor, weapon, spell, item, itemIndex } = pendingAction;
+    const actor = combat.combatants.find((item) => item.instanceId === queuedActor.instanceId) || queuedActor;
+    const target = targetInstanceId ? combat.combatants.find(i => i.instanceId === targetInstanceId) : null;
+    const currentTime = formatTime();
+    const spellId = getSpellId(spell);
+    const addCombatEffect = (instanceId, effect) => {
+      setCombat((prev) => ({
+        ...prev,
+        combatants: prev.combatants.map((combatant) => combatant.instanceId === instanceId
+          ? applyActiveEffect(combatant, effect)
+          : combatant),
+      }));
+    };
+    const isConditionCureSpell = type === 'spell'
+      && spellId === 'toque-purificador';
+
+    closeTargetModal();
+
+    const actionBlock = actionBlockReason(actor, type);
+    if (actionBlock) {
+      showToast(`${actor.name} ${actionBlock}.`, 'error');
+      return;
+    }
+
+    if (hasCondition(actor, 'tontura') && Math.random() < 0.5) {
+      showToast(`😵 ${actor.name} está com Tontura e a ação falhou pelo desequilíbrio!`, 'error');
+      addFeedEvent({
+        type: 'combat',
+        title: `😵 ${actor.name} falhou pelo desequilíbrio`,
+        badge: 'Tontura (50%)',
+        badgeColor: 'bg-amber-950 text-amber-400 border-amber-800',
+        detail: 'A ação falhou pelo efeito de 50% de chance de falha da condição Tontura.',
+      });
+      return;
+    }
+
+    if (
+      type === 'spell'
+      && spellId === 'forma-selvagem'
+      && (actor.longRestAbilitiesUsed || []).includes('forma-selvagem')
+    ) {
+      showToast(`${actor.name} já usou Forma Selvagem desde o último descanso longo.`, 'error');
+      return;
+    }
+
+    if (type === 'spell' && spellId === 'camuflagem-sombria' && !Number.isFinite(options.skillDc)) {
+      showToast('Defina a DT de Furtividade antes de usar Camuflagem Sombria.', 'error');
+      return;
+    }
+
+    if (type === 'weapon' && target && hasCondition(target, 'petrificado')) {
+      const weaponDescription = `${weapon.type || ''} ${weapon.name || ''}`.toLowerCase();
+      if (!/contundente|cajado|martelo|clava|ma[cç]a/.test(weaponDescription)) {
+        showToast(`Armas que não causam dano contundente não afetam ${target.name} enquanto está Petrificado.`, 'error');
+        return;
+      }
+    }
+
+    // Opções de Combate Oficiais:
+    // 1) Esforço Extra (Livro p. 7): Gastar 1 PF para somar +1d20 no teste
+    const useExtraEffort = !isConditionCureSpell && !!options.extraEffort && (actor.resourceCurrent ?? 0) >= 1;
+    if (useExtraEffort) {
+      alterResource(actor.instanceId, -1);
+    }
+
+    // 2) Forçar Magia (Livro p. 44): Sacrificar 1 ponto de Humanidade para +1 dado no efeito da magia
+    const useForceMagic = !isConditionCureSpell && !!options.forceMagic && type === 'spell' && (actor.humanityCurrent ?? actor.humanityMax ?? 20) >= 1;
+    if (useForceMagic) {
+      setCombat(prev => ({
+        ...prev,
+        combatants: prev.combatants.map(c => c.instanceId === actor.instanceId ? {
+          ...c,
+          humanityCurrent: Math.max(0, (c.humanityCurrent ?? c.humanityMax ?? 20) - 1),
+          conditions: Math.max(0, (c.humanityCurrent ?? c.humanityMax ?? 20) - 1) === 0
+           ? (hasCondition(c, 'enlouquecido') ? (c.conditions || []) : [...(c.conditions || []), 'Enlouquecido'])
+           : (c.conditions || []),
+        } : c)
+      }));
+    }
+
+    // 3) Defesa Ativa do Alvo (Livro p. 45): Reação de Esquiva (+Reflexos na DEF) ou Bloqueio (Reduz dano por Fortitude)
+    let activeDefense = options.activeDefense || 'none';
+    const meleeWeapons = (target?.weapons || [])
+      .map((counterWeapon, index) => ({ counterWeapon, index }))
+      .filter(({ counterWeapon }) => !isRangedAttack(counterWeapon));
+    const defaultCounterWeapon = meleeWeapons[0] || {
+      counterWeapon: {
+        name: 'Punho Desarmado',
+        attr: 'FOR',
+        hitBonus: 0,
+        dice: '1d2',
+        baseDamage: 0,
+        type: 'contundente',
+      },
+      index: -1,
+    };
+    const selectedCounterWeaponIndex = Number.isInteger(options.counterWeaponIndex)
+      ? options.counterWeaponIndex
+      : defaultCounterWeapon.index;
+    const counterWeapon = selectedCounterWeaponIndex === -1
+      ? defaultCounterWeapon.counterWeapon
+      : target?.weapons?.[selectedCounterWeaponIndex];
+    let consumesReaction = false;
+
+    if (target && activeDefense !== 'none') {
+      const hasReaction = (target.reactionsRemaining ?? 1) > 0;
+      const canCounterattack = type === 'weapon'
+        && target.instanceId !== actor.instanceId
+        && !isRangedAttack(weapon)
+        && (target.trainedSkills || []).includes('luta')
+        && counterWeapon
+        && !isRangedAttack(counterWeapon);
+      if (isIncapacitated(target) || target.hpCurrent <= 0 || isUnprepared(target) || !hasReaction) {
+        activeDefense = 'none';
+        showToast(`${target.name} não pode usar uma reação defensiva agora.`, 'error');
+      } else if (activeDefense === 'counterattack' && !canCounterattack) {
+        activeDefense = 'none';
+        showToast(`${target.name} precisa estar treinado em Luta e ter uma arma corpo a corpo para contra-atacar.`, 'error');
+      } else if (activeDefense === 'bloqueio' && !hasProtection(target)) {
+        activeDefense = 'none';
+        showToast(`${target.name} precisa usar uma proteção ou escudo para bloquear.`, 'error');
+      } else {
+        consumesReaction = true;
+      }
+    }
+    if (consumesReaction && type !== 'weapon') {
+      setCombat((prev) => ({
+        ...prev,
+        combatants: prev.combatants.map((combatant) => combatant.instanceId === target.instanceId
+          ? { ...combatant, reactionsRemaining: Math.max(0, (combatant.reactionsRemaining ?? 1) - 1) }
+          : combatant),
+      }));
+    }
+
+    const resolveCounterattack = () => {
+      if (!target || !counterWeapon) return;
+      if (hasCondition(target, 'tontura') && Math.random() < 0.5) {
+        showToast(`😵 ${target.name} está com Tontura e o contra-ataque falhou!`, 'error');
+        addFeedEvent({
+          type: 'combat',
+          title: `😵 ${target.name} falhou pelo desequilíbrio`,
+          badge: 'Tontura (50%)',
+          badgeColor: 'bg-amber-950 text-amber-400 border-amber-800',
+          detail: 'O contra-ataque falhou pelo efeito de 50% de chance de falha da condição Tontura.',
+        });
+        return;
+      }
+      let counterAttrKey = 'for';
+      const rawCounterAttr = (counterWeapon.attr || counterWeapon.atributo || '').toUpperCase();
+      if (rawCounterAttr.includes('AGI') || rawCounterAttr.includes('DES')) counterAttrKey = 'agi';
+      else if (rawCounterAttr.includes('INT')) counterAttrKey = 'int';
+      else if (rawCounterAttr.includes('PRE') || rawCounterAttr.includes('SAB')) counterAttrKey = 'pre';
+      else if (rawCounterAttr.includes('VIG') || rawCounterAttr.includes('CON')) counterAttrKey = 'vig';
+
+      let counterHitBonus = counterWeapon.hitBonus || 0;
+      if (hasCondition(target, 'perturbado')) counterHitBonus -= 2;
+      if (hasCondition(target, 'cego')) counterHitBonus -= 4;
+      counterHitBonus -= getActiveEffectValue(target, 'attackPenalty');
+      const counterExhausted = hasCondition(target, 'exausto')
+        || (target.resourceCurrent === 0 && (target.resourceMax ?? 0) > 0);
+      const counterRoll = rollEcosAttributeTest(
+        target.attributes?.[counterAttrKey] ?? 1,
+        counterHitBonus,
+        counterExhausted
+      );
+      const counterDefense = (actor.defense ?? 10)
+        + getActiveEffectValue(actor, 'defenseBonus')
+        - (hasCondition(actor, 'atordoado') ? 5 : 0);
+      const counterHits = counterRoll.isCritSuccess
+        || (!counterRoll.isCritFail && counterRoll.total >= counterDefense);
+      const counterWildShape = (target.activeEffects || []).some((effect) => effect.id === 'forma-selvagem');
+      const counterDiceMatch = (counterWildShape ? '2d12' : (counterWeapon.dice || '1d6')).match(/(\d+)d(\d+)/i);
+      const counterDamageRolls = counterDiceMatch
+        ? rollDamageDice(
+            parseInt(counterDiceMatch[1]),
+            parseInt(counterDiceMatch[2]),
+            counterRoll.isCritSuccess
+          )
+        : [];
+      const counterClassBonus = target.characterClass === 'Combatente' ? 2 : 0;
+      const counterDamage = Math.max(0, counterDamageRolls.reduce((sum, roll) => sum + roll, 0)
+        + (counterWildShape ? 0 : (counterWeapon.baseDamage || 0) + counterClassBonus)
+        + getActiveEffectValue(target, 'damageBonus')
+        + getActiveEffectValue(target, 'meleeDamageBonus'));
+      const counterDamageAfterResistance = Math.max(
+        0,
+        counterDamage - getActiveEffectValue(actor, 'physicalResistance')
+      );
+      const counterResultText = counterHits
+        ? `Acertou ${actor.name} (${counterRoll.total} vs Defesa ${counterDefense}) e causou ${counterDamageAfterResistance} de dano${counterDamageAfterResistance !== counterDamage ? ` após Resistência física (${getActiveEffectValue(actor, 'physicalResistance')})` : ''}.`
+        : `Errou ${actor.name} (${counterRoll.total} vs Defesa ${counterDefense}).`;
+
+      addDiceLog({
+        time: formatTime(),
+        sides: 20,
+        count: counterRoll.diceCount,
+        mod: counterHitBonus,
+        rolls: counterRoll.rolls,
+        total: counterRoll.total,
+        customText: `↩️ **Contra-ataque de ${target.name}** com *${counterWeapon.name}*:\n${counterRoll.formulaText}\n${counterResultText}`,
+      });
+      addFeedEvent({
+        type: 'combat',
+        title: `${target.name} contra-atacou ${actor.name}`,
+        badge: counterRoll.isCritSuccess ? 'Contra-ataque crítico!' : (counterHits ? 'Acertou' : 'Errou'),
+        badgeColor: counterHits
+          ? 'bg-amber-950 text-amber-300 border-amber-700'
+          : 'bg-zinc-800 text-zinc-300 border-zinc-700',
+        detail: `Arma: **${counterWeapon.name}**\nTeste: ${counterRoll.formulaText}\n${counterResultText}`,
+      });
+      if (counterHits) {
+        alterHp(actor.instanceId, -counterDamage, 'physical');
+        showToast(`↩️ ${target.name} contra-atacou ${actor.name} e causou ${counterDamageAfterResistance} de dano!`);
+      } else {
+        showToast(`↩️ ${target.name} tentou contra-atacar, mas errou ${actor.name}.`, 'error');
+      }
+    };
+
+    // 1. ATAQUE COM ARMA (MECÂNICA OFICIAL ECOS DE GAIA: Xd20 pegando o maior)
+    if (type === 'weapon') {
+      // 1.1 Identifica atributo da arma (FOR, AGI, INT, PRE, VIG)
+      let attrKey = 'for';
+      const rawAttr = (weapon.attr || weapon.atributo || '').toUpperCase();
+      if (rawAttr.includes('AGI') || rawAttr.includes('DES')) attrKey = 'agi';
+      else if (rawAttr.includes('INT')) attrKey = 'int';
+      else if (rawAttr.includes('PRE') || rawAttr.includes('SAB')) attrKey = 'pre';
+      else if (rawAttr.includes('VIG') || rawAttr.includes('CON')) attrKey = 'vig';
+      else {
+        const wName = (weapon.name || '').toLowerCase();
+        if (wName.includes('arco') || wName.includes('rapieira') || wName.includes('adaga') || wName.includes('katana') || wName.includes('faca')) {
+          attrKey = 'agi';
+        } else if (wName.includes('cajado')) {
+          attrKey = 'int';
+        }
+      }
+
+      let attrVal = actor.attributes?.[attrKey] ?? 1;
+      if (useExtraEffort) {
+        attrVal += 1; // Esforço Extra (+1d20)
+      }
+      const isExhausted = hasCondition(actor, 'exausto') || (actor.resourceCurrent === 0 && (actor.resourceMax ?? 0) > 0);
+      let hitBonus = (weapon.hitBonus || 0)
+        - (hasCondition(actor, 'perturbado') ? 2 : 0)
+        - getActiveEffectValue(actor, 'attackPenalty');
+
+      // Penalidades e Efeitos de Condições
+      if (hasCondition(actor, 'cego')) {
+        hitBonus -= 4; // Livro p. 46: Cegueira aplica -4 no teste de ataque
+      }
+
+      const isRanged = isRangedAttack(weapon);
+      const wildShape = !isRanged && (actor.activeEffects || []).some((effect) => effect.id === 'forma-selvagem');
+      if (target && hasCondition(target, 'cego') && isRanged) {
+        hitBonus += 2; // Livro p. 46: Ataques à distância contra o personagem recebem +2
+      }
+      if (target && hasCondition(target, 'inconsciente') && !isRanged) hitBonus += 4;
+
+      if (consumesReaction) {
+        setCombat((prev) => ({
+          ...prev,
+          combatants: prev.combatants.map((combatant) => combatant.instanceId === target.instanceId
+            ? { ...combatant, reactionsRemaining: Math.max(0, (combatant.reactionsRemaining ?? 1) - 1) }
+            : combatant),
+        }));
+      }
+
+      // Executa a rolagem oficial: Xd20 maior (ou 2d20 menor para atributo 0)
+      const rollResult = rollEcosAttributeTest(attrVal, hitBonus, isExhausted);
+      const hitTotal = rollResult.total;
+
+      // Cálculo do dano da arma
+      const weaponDamageDice = wildShape
+        ? '2d12'
+        : (weapon.dice || '1d6');
+      const diceMatch = weaponDamageDice.match(/(\d+)d(\d+)/i);
+      let damageRolls = [];
+      let diceSum = 0;
+      if (diceMatch) {
+        const count = parseInt(diceMatch[1]);
+        const sides = parseInt(diceMatch[2]);
+        damageRolls = rollDamageDice(count, sides, rollResult.isCritSuccess);
+        diceSum = damageRolls.reduce((sum, roll) => sum + roll, 0);
+      }
+
+      const baseDmg = weapon.baseDamage || 0;
+      const classDmgBonus = actor.characterClass === 'Combatente' ? 2 : 0; // Livro p. 9: Combatente recebe +2 no dano de ataques físicos
+      const effectDamageBonus = getActiveEffectValue(actor, 'damageBonus')
+        + (!isRanged ? getActiveEffectValue(actor, 'meleeDamageBonus') : 0);
+      let totalDamage = Math.max(0, diceSum + (wildShape ? 0 : baseDmg + classDmgBonus) + effectDamageBonus);
+
+      let hitResultText = "";
+      let isHit = true;
+
+      if (target) {
+        let targetDef = hasCondition(target, 'petrificado')
+          ? Number.NEGATIVE_INFINITY
+          : (target.defense ?? 10) + getActiveEffectValue(target, 'defenseBonus');
+        if (hasCondition(target, 'atordoado')) targetDef -= 5;
+        if (activeDefense === 'esquiva') {
+          const reflexBonus = (target.trainedSkills || []).includes('reflexos') ? 5 : 2;
+          targetDef += reflexBonus;
+          hitResultText += ` [Defesa Ativa: Esquiva +${reflexBonus}]`;
+        }
+
+        if (rollResult.isCritSuccess) {
+          isHit = true;
+          hitResultText = ` 💥 **SUCESSO CRÍTICO!** (Tirou ${rollResult.chosenDie} no dado [19-20] - Dano Máximo!)` + hitResultText;
+        } else if (rollResult.isCritFail) {
+          isHit = false;
+          hitResultText = ` 💀 **FALHA CRÍTICA!** (Tirou ${rollResult.chosenDie} no dado [1-2] - Erro Automático)` + hitResultText;
+        } else {
+          isHit = hitTotal >= targetDef;
+          hitResultText = (isHit 
+            ? ` 🟢 **ACERTOU!** (${hitTotal} vs Defesa ${targetDef})`
+            : ` 🔴 **ERROU!** (${hitTotal} vs Defesa ${targetDef})`) + hitResultText;
+        }
+        if (activeDefense === 'counterattack') {
+          hitResultText += isHit
+            ? ' [O contra-ataque não ocorre porque o golpe acertou]'
+            : ' [Ataque corpo a corpo errou; contra-ataque ativado]';
+        }
+
+        if (isHit && activeDefense === 'bloqueio') {
+          const blockReduction = (target.trainedSkills || []).includes('fortitude') ? 5 : 3;
+          totalDamage = Math.max(0, totalDamage - blockReduction);
+          hitResultText += ` [Bloqueio reduziu dano em -${blockReduction}]`;
+        }
+      }
+
+      let logText = `⚔️ **${actor.name}** atacou **${target ? target.name : 'sem alvo'}** com *${weapon.name}* (Atributo ${attrKey.toUpperCase()}: ${attrVal}${useExtraEffort ? ' [Esforço Extra: +1d20]' : ''}).\n`;
+      logText += `🎯 **Rolagem de Ataque:** ${rollResult.formulaText}${hitResultText}\n`;
+      
+      const dmgBonusStr = (wildShape ? ' (Forma Selvagem 2d12)' : '')
+        + (baseDmg && !wildShape ? `+ ${baseDmg}` : '')
+        + (classDmgBonus && !wildShape ? ` + ${classDmgBonus} (Combatente)` : '')
+        + (effectDamageBonus ? ` ${effectDamageBonus > 0 ? '+' : ''}${effectDamageBonus} (efeitos)` : '');
+      if (!target || isHit) {
+        const maximumDamageLabel = rollResult.isCritSuccess ? ' (Dano máximo)' : '';
+        const physicalResistance = target ? getActiveEffectValue(target, 'physicalResistance') : 0;
+        const damageAfterResistance = Math.max(0, totalDamage - physicalResistance);
+        logText += `💥 **Dano:** [${damageRolls.join(', ')}]${maximumDamageLabel} ${dmgBonusStr}${physicalResistance ? ` - ${physicalResistance} Resistência física` : ''} = **${damageAfterResistance}** de Dano`;
+      } else {
+        logText += `🛡️ **Dano:** Nulo (Ataque bloqueado pela Defesa ${target.defense ?? 10})`;
+      }
+
+      addDiceLog({
+        time: currentTime,
+        sides: 20,
+        count: rollResult.diceCount,
+        mod: hitBonus,
+        rolls: rollResult.rolls,
+        total: hitTotal,
+        customText: logText
+      });
+
+      addFeedEvent({
+        type: 'combat',
+        title: `${actor.name} atacou ${target ? target.name : 'sem alvo'}`,
+        badge: rollResult.isCritSuccess ? 'Crítico!' : (isHit ? 'Acertou' : 'Errou'),
+        badgeColor: rollResult.isCritSuccess 
+          ? 'bg-amber-950 text-amber-300 border-amber-600'
+          : (isHit ? 'bg-emerald-950 text-emerald-400 border-emerald-800' : 'bg-red-950 text-red-400 border-red-800'),
+        detail: `Arma: **${weapon.name}** (${attrKey.toUpperCase()}: ${attrVal})\nTeste: ${rollResult.formulaText} ${isHit ? '(Superou Defesa ' + (target ? target.defense : 10) + ')' : '(Errou Defesa ' + (target ? target.defense : 10) + ')'}\n${isHit ? '💥 Dano: **' + totalDamage + '**' : '🛡️ Ataque Bloqueado pela Defesa'}`
+      });
+
+      if (target && isHit) {
+        alterHp(target.instanceId, -totalDamage, 'physical');
+        const damageAfterResistance = Math.max(0, totalDamage - getActiveEffectValue(target, 'physicalResistance'));
+        showToast(rollResult.isCritSuccess 
+          ? `💥 CRÍTICO! ${actor.name} acertou ${target.name} com ${damageAfterResistance} de dano!`
+          : `💥 ${actor.name} acertou ${target.name} causando ${damageAfterResistance} de dano!`
+        );
+      } else if (target && !isHit) {
+        showToast(rollResult.isCritFail
+          ? `💀 Falha Crítica! ${actor.name} errou o ataque em ${target.name}!`
+          : `🛡️ ${actor.name} errou o ataque em ${target.name}!`,
+          "error"
+        );
+      } else {
+        showToast(`${actor.name} atacou com ${weapon.name}! (Dano: ${totalDamage})`);
+      }
+      if (target && !isHit && activeDefense === 'counterattack') {
+        resolveCounterattack();
+      }
+    }
+
+    // 2. MAGIA
+    else if (type === 'spell') {
+      const freeNextSpell = actor.freeNextSpell === true;
+      const cost = freeNextSpell ? 0 : (spell.cost ?? 1);
+      alterResource(actor.instanceId, -cost);
+      if (freeNextSpell) {
+        setCombat((prev) => ({
+          ...prev,
+          combatants: prev.combatants.map((combatant) => combatant.instanceId === actor.instanceId
+            ? {
+                ...combatant,
+                freeNextSpell: false,
+                activeEffects: (combatant.activeEffects || []).filter((effect) => effect.id !== 'magia-inata'),
+              }
+            : combatant),
+        }));
+      }
+
+      const diceMatch = (spell.dice || '2d8').match(/(\d+)d(\d+)/i);
+      let effectDiceCount = diceMatch ? parseInt(diceMatch[1]) : 0;
+      const effectDiceSides = diceMatch ? parseInt(diceMatch[2]) : 0;
+      if (useForceMagic && effectDiceCount > 0) effectDiceCount += 1;
+      const baseValue = spell.baseDamage || 0;
+      let spellRolls = [];
+      let totalEffect = baseValue;
+      const rollSpellEffect = (useMaximum = false) => {
+        spellRolls = effectDiceCount > 0 && effectDiceSides > 0
+          ? rollDamageDice(effectDiceCount, effectDiceSides, useMaximum)
+          : [];
+        totalEffect = spellRolls.reduce((sum, roll) => sum + roll, 0) + baseValue
+          + (spell.spellType === 'damage' ? getActiveEffectValue(actor, 'damageBonus') : 0);
+        if (spell.spellType === 'damage') totalEffect = Math.max(0, totalEffect);
+      };
+
+      if (spell.spellType === 'buff') {
+        const selectedTarget = target || actor;
+        let effectName = spell.name;
+        let effectDescription = spell.desc || '';
+        let effectSucceeded = true;
+
+        if (spellId === 'fumaca-encobridora') {
+          const enemies = isGroup
+            ? (options.smokeTargetIds || [])
+                .map((instanceId) => combat.combatants.find((combatant) => combatant.instanceId === instanceId))
+                .filter(Boolean)
+            : (target ? [target] : []);
+          addCombatEffect(actor.instanceId, {
+            id: 'fumaca-encobridora-assassino',
+            name: 'Fumaça Encobridora',
+            description: '+2 em Furtividade e pode mover-se pela fumaça sem provocar Ataques de Oportunidade.',
+            stealthBonus: 2,
+            noOpportunityAttacks: true,
+            remainingRounds: 2,
+          });
+          enemies.forEach((enemy) => addCombatEffect(enemy.instanceId, {
+            id: 'fumaca-encobridora-inimigo',
+            name: 'Fumaça Encobridora',
+            description: '-2 nos testes de ataque enquanto estiver na fumaça.',
+            attackPenalty: 2,
+            isNegative: true,
+            remainingRounds: 2,
+          }));
+          effectDescription = `A fumaça foi aplicada ao Assassino e a ${enemies.length} inimigo(s) selecionado(s) por 2 rodadas.`;
+        } else if (spellId === 'forca-do-alem') {
+          addCombatEffect(selectedTarget.instanceId, {
+            id: spellId,
+            name: effectName,
+            description: '+5 na Defesa por 2 rodadas.',
+            defenseBonus: 5,
+            remainingRounds: 2,
+          });
+          effectDescription = `+5 na Defesa de ${selectedTarget.name} por 2 rodadas.`;
+        } else if (spellId === 'equilibrio-primordial') {
+          const weakening = options.buffMode === 'weaken';
+          const modifier = weakening ? -5 : 5;
+          addCombatEffect(selectedTarget.instanceId, {
+            id: spellId,
+            name: effectName,
+            description: `${modifier > 0 ? '+' : ''}${modifier} na Defesa e nas rolagens de dano por 2 rodadas.`,
+            defenseBonus: modifier,
+            damageBonus: modifier,
+            isNegative: weakening,
+            remainingRounds: 2,
+          });
+          effectDescription = `${weakening ? 'Enfraqueceu' : 'Fortaleceu'} ${selectedTarget.name}: ${modifier > 0 ? '+' : ''}${modifier} na Defesa e no dano por 2 rodadas.`;
+        } else if (spellId === 'furia') {
+          addCombatEffect(actor.instanceId, {
+            id: spellId,
+            name: effectName,
+            description: '+3 de dano corpo a corpo e Resistência 2 contra dano físico por 3 rodadas.',
+            meleeDamageBonus: 3,
+            physicalResistance: 2,
+            remainingRounds: 3,
+          });
+          effectDescription = '+3 de dano corpo a corpo e Resistência 2 contra dano físico por 3 rodadas.';
+        } else if (spellId === 'forma-selvagem') {
+          setCombat((prev) => ({
+            ...prev,
+            combatants: prev.combatants.map((combatant) => combatant.instanceId === actor.instanceId
+              ? applyActiveEffect({
+                  ...combatant,
+                  temporaryHp: Math.max(combatant.temporaryHp || 0, 10),
+                  longRestAbilitiesUsed: [
+                    ...new Set([...(combatant.longRestAbilitiesUsed || []), 'forma-selvagem']),
+                  ],
+                }, {
+                  id: spellId,
+                  name: effectName,
+                  description: '+3 na Defesa, 10 PV temporários e ataques corpo a corpo causam 2d12. A forma termina se os PV temporários acabarem ou ao encerrar o combate.',
+                  durationLabel: 'Até os PV temporários zerarem ou o combate acabar',
+                  defenseBonus: 3,
+                  meleeDamageDice: '2d12',
+                  remainingRounds: null,
+                })
+              : combatant),
+          }));
+          effectDescription = '+3 na Defesa, 10 PV temporários e 2d12 de dano físico em ataques corpo a corpo.';
+        } else if (spellId === 'camuflagem-sombria') {
+          const stealthCheck = rollSkillCheck(actor, 'furtividade', options.skillDc);
+          effectSucceeded = stealthCheck.isSuccess;
+          effectDescription = `Teste de Furtividade: ${stealthCheck.formulaText} vs DT ${options.skillDc} — ${effectSucceeded ? 'sucesso; conseguiu se esconder em penumbra ou escuridão mesmo sob observação direta.' : 'falha; não conseguiu se esconder.'}`;
+          addDiceLog({
+            time: currentTime,
+            sides: 20,
+            count: stealthCheck.diceCount,
+            mod: stealthCheck.modifier,
+            rolls: stealthCheck.rolls,
+            total: stealthCheck.total,
+            customText: `🌑 **${actor.name}** usou Camuflagem Sombria:\n${effectDescription}`,
+          });
+          if (effectSucceeded) {
+            addCombatEffect(actor.instanceId, {
+              id: spellId,
+              name: effectName,
+              description: 'Escondido em penumbra ou escuridão, mesmo sob observação direta.',
+              durationLabel: 'Até ser revelado ou o combate acabar',
+              remainingRounds: null,
+            });
+          }
+        } else {
+          showToast(`O efeito de ${spell.name} ainda não está configurado.`, 'error');
+          return;
+        }
+
+        showToast(effectSucceeded ? `✨ ${actor.name} ativou ${spell.name}.` : `🌑 ${actor.name} falhou em ${spell.name}.`, effectSucceeded ? 'success' : 'error');
+        addFeedEvent({
+          type: 'spell',
+          title: `${actor.name} ${effectSucceeded ? 'ativou' : 'falhou em'} ${spell.name}`,
+          badge: effectSucceeded ? `${cost} PF` : 'Falha',
+          badgeColor: effectSucceeded
+            ? 'bg-amber-950 text-amber-300 border-amber-800'
+            : 'bg-red-950 text-red-300 border-red-800',
+          detail: effectDescription,
+        });
+      } else if (isGroup && !isConditionCureSpell) {
+        rollSpellEffect();
+        const isHeal = spell.spellType === 'heal';
+        let targetsList = isHeal 
+          ? combat.combatants.filter(c => c.type === actor.type || c.type === 'Jogador')
+          : combat.combatants.filter(c => c.instanceId !== actor.instanceId);
+
+        if (targetsList.length === 0) targetsList = combat.combatants;
+
+        targetsList.forEach(t => {
+          if (isHeal) {
+            alterHp(t.instanceId, totalEffect);
+          } else {
+            alterHp(t.instanceId, -totalEffect, spell.damageType === 'physical' ? 'physical' : 'untyped');
+            if (spell.condition) applyCondition(t.instanceId, spell.condition);
+          }
+        });
+
+        const logText = `🔮 **${actor.name}** conjurou a magia em área *${spell.name}*${useForceMagic ? ' [Forçar Magia: +1 Dado]' : ''}!\n✨ **Efeito:** [${spellRolls.join(', ')}] ${baseValue ? '+ ' + baseValue : ''} = **${totalEffect}** ${isHeal ? 'PV restaurados a todos os aliados' : 'de dano em área'}!\n🔮 **Custo:** -${cost} Magia`;
+        addDiceLog({ time: currentTime, sides: 20, count: 1, mod: 0, rolls: [totalEffect], total: totalEffect, customText: logText });
+        showToast(`✨ ${actor.name} conjurou ${spell.name} em área!`);
+        addFeedEvent({
+          type: 'spell',
+          title: `${actor.name} conjurou ${spell.name} em área`,
+          badge: isHeal ? `+${totalEffect} PV` : `${totalEffect} Dano`,
+          badgeColor: isHeal ? 'bg-emerald-950 text-emerald-400 border-emerald-800' : 'bg-purple-950 text-purple-400 border-purple-800',
+          detail: `Alvos: **${targetsList.length} combatentes**\nEfeito: **${totalEffect}** ${isHeal ? 'PV restaurados' : 'de dano'}\nCusto: -${cost} Magia`
+        });
+      } else if (isConditionCureSpell) {
+        const cureTarget = target || actor;
+        const simpleConditions = [
+          'cego',
+          'paralisado',
+          'sangrando',
+          'envenenado',
+          'silenciado',
+          'queimando',
+          'inconsciente',
+          'atordoado',
+          'exausto',
+          'perturbado',
+        ];
+        const conditionToRemove = cureTarget.conditions?.find((condition) =>
+          simpleConditions.includes(normalizeCondition(condition))
+        );
+        if (conditionToRemove) {
+          setCombat((prev) => ({
+            ...prev,
+            combatants: prev.combatants.map((combatant) => combatant.instanceId === cureTarget.instanceId
+              ? removeCondition(combatant, conditionToRemove)
+              : combatant),
+          }));
+        }
+        alterResource(cureTarget.instanceId, 1);
+        const effectDetail = conditionToRemove
+          ? `Removeu **${conditionToRemove}** e restaurou **1 PF**.`
+          : 'Não havia uma condição negativa simples para remover; restaurou **1 PF**.';
+        showToast(`✨ Toque Purificador em ${cureTarget.name}.`);
+        addFeedEvent({
+          type: 'spell',
+          title: `${actor.name} usou Toque Purificador`,
+          badge: conditionToRemove || '+1 PF',
+          badgeColor: 'bg-emerald-950 text-emerald-300 border-emerald-800',
+          detail: `Alvo: **${cureTarget.name}**\n${effectDetail}`,
+        });
+      } else if (spell.spellType === 'heal') {
+        rollSpellEffect();
+        const healTarget = target || actor;
+        alterHp(healTarget.instanceId, totalEffect);
+
+        const logText = `✨ **${actor.name}** canalizou *${spell.name}* em **${healTarget.name}**${useForceMagic ? ' [Forçar Magia: +1 Dado]' : ''}.\n💚 **Cura:** [${spellRolls.join(', ')}] ${baseValue ? '+ ' + baseValue : ''} = **+${totalEffect} PV**!\n🔮 **Custo:** -${cost} Magia`;
+        addDiceLog({ time: currentTime, sides: 20, count: 1, mod: 0, rolls: spellRolls, total: totalEffect, customText: logText });
+        showToast(`💚 ${actor.name} curou ${healTarget.name} em +${totalEffect} PV!`);
+        addFeedEvent({
+          type: 'heal',
+          title: `✨ ${actor.name} curou ${healTarget.name}`,
+          badge: `+${totalEffect} PV`,
+          badgeColor: 'bg-emerald-950 text-emerald-400 border-emerald-800',
+          detail: `Magia: **${spell.name}**\nDados: [${spellRolls.join(', ')}] = **+${totalEffect} PV**\nCusto: -${cost} Magia`
+        });
+      } else {
+        // Ataque Mágico (Livro p. 43: Rola-se Xd20 igual ao valor do Intelecto (INT), selecionando o maior)
+        let intVal = actor.attributes?.int ?? 1;
+        if (useExtraEffort) intVal += 1;
+        const isExhausted = hasCondition(actor, 'exausto') || (actor.resourceCurrent === 0 && (actor.resourceMax ?? 0) > 0);
+        let hitBonus = (spell.hitBonus || 0)
+          - (hasCondition(actor, 'perturbado') ? 2 : 0)
+          - getActiveEffectValue(actor, 'attackPenalty');
+        if (hasCondition(actor, 'cego')) hitBonus -= 4;
+        if (target && hasCondition(target, 'cego')) hitBonus += 2;
+        const rollResult = rollEcosAttributeTest(intVal, hitBonus, isExhausted);
+        const hitTotal = rollResult.total;
+        rollSpellEffect(rollResult.isCritSuccess);
+
+        let isHit = true;
+        let hitResultText = "";
+        if (target) {
+          let targetDef = hasCondition(target, 'petrificado')
+            ? Number.NEGATIVE_INFINITY
+            : (target.defense ?? 10) + getActiveEffectValue(target, 'defenseBonus');
+          if (hasCondition(target, 'atordoado')) targetDef -= 5;
+          if (activeDefense === 'esquiva') {
+            const reflexBonus = (target.trainedSkills || []).includes('reflexos') ? 5 : 2;
+            targetDef += reflexBonus;
+            hitResultText += ` [Esquiva +${reflexBonus}]`;
+          }
+          if (rollResult.isCritSuccess) {
+            isHit = true;
+            hitResultText = ` 💥 **SUCESSO CRÍTICO!** (Tirou ${rollResult.chosenDie} no dado [19-20] - Dano Máximo!)` + hitResultText;
+          } else if (rollResult.isCritFail) {
+            isHit = false;
+            hitResultText = ` 💀 **FALHA CRÍTICA!** (Tirou ${rollResult.chosenDie} no dado [1-2] - Erro Automático)` + hitResultText;
+          } else {
+            isHit = hitTotal >= targetDef;
+            hitResultText = (isHit ? ` 🟢 **ACERTOU!** (${hitTotal} vs Defesa ${targetDef})` : ` 🔴 **ERROU!** (${hitTotal} vs Defesa ${targetDef})`) + hitResultText;
+          }
+        }
+        if (isHit && activeDefense === 'bloqueio') {
+          const blockReduction = (target.trainedSkills || []).includes('fortitude') ? 5 : 3;
+          totalEffect = Math.max(0, totalEffect - blockReduction);
+          hitResultText += ` [Bloqueio reduziu dano em -${blockReduction}]`;
+        }
+
+        const criticalDamageLabel = rollResult.isCritSuccess ? ' (Dano máximo crítico)' : '';
+        const logText = `🔮 **${actor.name}** conjurou *${spell.name}* contra **${target ? target.name : 'sem alvo'}** (INT: ${intVal}${useExtraEffort ? ' + Esforço Extra' : ''}${useForceMagic ? ' + Forçar Magia' : ''}).\n🎯 **Acerto Mágico:** ${rollResult.formulaText}${hitResultText}\n${isHit ? '💥 **Efeito:** ' + totalEffect + ' de Dano' + criticalDamageLabel : '🛡️ Magia evadida pela Defesa'}\n🔮 **Custo:** -${cost} PF`;
+        addDiceLog({ time: currentTime, sides: 20, count: rollResult.diceCount, mod: hitBonus, rolls: rollResult.rolls, total: hitTotal, customText: logText });
+        addFeedEvent({
+          type: 'spell',
+          title: `🔮 ${actor.name} conjurou ${spell.name}`,
+          badge: isHit ? (rollResult.isCritSuccess ? 'Crítico! Dano Máximo' : `${totalEffect} Dano`) : 'Errou',
+          badgeColor: rollResult.isCritSuccess
+            ? 'bg-amber-950 text-amber-300 border-amber-600'
+            : (isHit ? 'bg-purple-950 text-purple-400 border-purple-800' : 'bg-red-950 text-red-400 border-red-800'),
+          detail: `Acerto (INT: ${intVal}): ${rollResult.formulaText}\n${isHit ? 'Dano: **' + totalEffect + '**' + criticalDamageLabel : 'Ataque bloqueado pela Defesa'}\nCusto: -${cost} PF`
+        });
+
+        if (target && isHit) {
+          alterHp(target.instanceId, -totalEffect, spell.damageType === 'physical' ? 'physical' : 'untyped');
+          if (spell.condition) applyCondition(target.instanceId, spell.condition);
+          showToast(rollResult.isCritSuccess
+            ? `💥 CRÍTICO! ${actor.name} causou o dano máximo de ${totalEffect} com ${spell.name}!`
+            : `🔮 ${actor.name} atingiu ${target.name} com ${spell.name} causando ${totalEffect} de dano!`
+          );
+        } else if (target && !isHit) {
+          showToast(`🛡️ ${actor.name} errou ${spell.name} em ${target.name}!`, "error");
+        }
+      }
+    }
+
+    // 3. CONSUMÍVEL
+    else if (type === 'item') {
+      // Reduz estoque na instância do combate
+      setCombat(prev => {
+        const updatedCombatants = prev.combatants.map(c => {
+          if (c.instanceId !== actor.instanceId) return c;
+          const consumables = (c.consumables || []).flatMap((itm, idx) => {
+            if (idx !== itemIndex) return (itm.quantity ?? 1) > 0 ? [itm] : [];
+            const quantity = Math.max(0, (itm.quantity ?? 1) - 1);
+            return quantity > 0 ? [{ ...itm, quantity }] : [];
+          });
+          return { ...c, consumables };
+        });
+        return { ...prev, combatants: updatedCombatants };
+      });
+
+      if (isGroup) {
+        const allies = combat.combatants.filter(c => c.type === actor.type || c.type === 'Jogador');
+        const targetGroup = allies.length > 0 ? allies : combat.combatants;
+
+        targetGroup.forEach(c => {
+          if (item.name.includes('Poção Máxima')) {
+            alterHp(c.instanceId, 40);
+          } else if (item.name.includes('Éter Máximo')) {
+            alterResource(c.instanceId, 5);
+          } else if (item.name.includes('Elixir Grande') || item.effectType === 'full_restore_area') {
+            alterHp(c.instanceId, c.hpMax);
+            setResourceDirect(c.instanceId, c.resourceMax);
+          } else if (item.name === 'Tenda' || item.effectType === 'camp_rest') {
+            alterHp(c.instanceId, Math.floor(c.hpMax * 0.5));
+            setResourceDirect(c.instanceId, c.resourceMax);
+            setCombat(prev => ({
+              ...prev,
+              combatants: prev.combatants.map(comb => comb.instanceId === c.instanceId
+                ? {
+                    ...comb,
+                    conditions: (comb.conditions || []).filter((condition) =>
+                      normalizeCondition(condition) === 'morto'
+                      || (normalizeCondition(condition) === 'enlouquecido' && (comb.humanityCurrent ?? 0) === 0)
+                      || (normalizeCondition(condition) === 'caido' && comb.hpCurrent === 0)
+                    ),
+                    conditionDurations: {},
+                    activeEffects: (comb.activeEffects || []).filter((effect) => effect.id === 'magia-inata'),
+                    temporaryHp: 0,
+                    longRestAbilitiesUsed: [],
+                  }
+                : comb)
+            }));
+          }
+        });
+
+        showToast(`🌟 ${actor.name} usou ${item.name} em todo o grupo!`);
+        addFeedEvent({
+          type: 'item',
+          title: `🧪 ${actor.name} usou ${item.name}`,
+          badge: 'Grupo',
+          badgeColor: 'bg-emerald-950 text-emerald-400 border-emerald-800',
+          detail: `Efeito do item aplicado a todos os ${targetGroup.length} combatentes aliados!`
+        });
+      } else {
+        const itemTarget = target || actor;
+        let effectDetail = "";
+
+        if (item.effectType === 'heal') {
+          let healAmount = 0;
+          const diceMatch = (item.value || '').match(/(\d+)d(\d+)/i);
+          if (diceMatch) {
+            const count = parseInt(diceMatch[1]);
+            const sides = parseInt(diceMatch[2]);
+            for (let i = 0; i < count; i++) healAmount += Math.floor(Math.random() * sides) + 1;
+          } else {
+            healAmount = parseInt(item.value) || 10;
+          }
+
+          alterHp(itemTarget.instanceId, healAmount);
+          effectDetail = `Restaurou **+${healAmount} PV**`;
+
+          // Se for Primeiros Socorros, também estanca Sangramento
+          if (item.name.includes('Primeiros Socorros') && hasCondition(itemTarget, 'sangrando')) {
+            toggleCondition(itemTarget.instanceId, 'Sangramento');
+            effectDetail += ` e estancou a condição **Sangramento**`;
+          }
+        } else if (item.effectType === 'mana') {
+          const gain = parseInt(item.value) || 2;
+          alterResource(itemTarget.instanceId, gain);
+          effectDetail = `Restaurou **+${gain} Pontos de Foco (PF)**`;
+        } else if (item.effectType === 'humanity') {
+          const gain = parseInt(item.value) || 1;
+          setCombat((prev) => ({
+            ...prev,
+            combatants: prev.combatants.map((combatant) => {
+              if (combatant.instanceId !== itemTarget.instanceId) return combatant;
+              const humanityCurrent = Math.min(
+                combatant.humanityMax ?? 100,
+                (combatant.humanityCurrent ?? combatant.humanityMax ?? 100) + gain
+              );
+              return {
+                ...combatant,
+                humanityCurrent,
+                conditions: humanityCurrent > 0
+                  ? (combatant.conditions || []).filter((condition) => normalizeCondition(condition) !== 'enlouquecido')
+                  : combatant.conditions,
+              };
+            }),
+          }));
+          effectDetail = `Restaurou **+${gain} Humanidade**`;
+        } else if (item.effectType === 'full_restore') {
+          alterHp(itemTarget.instanceId, itemTarget.hpMax);
+          setResourceDirect(itemTarget.instanceId, itemTarget.resourceMax);
+          effectDetail = `Restaurou **100% de PV** e regenerou todos os **Pontos de Foco (PF)**`;
+        } else if (item.effectType === 'cure_condition') {
+          if (item.conditionTarget === 'ALL') {
+            setCombat(prev => ({
+              ...prev,
+              combatants: prev.combatants.map(c => c.instanceId === itemTarget.instanceId
+                  ? {
+                      ...c,
+                      conditions: (c.conditions || []).filter((condition) =>
+                        normalizeCondition(condition) === 'morto'
+                        || (normalizeCondition(condition) === 'enlouquecido' && (c.humanityCurrent ?? 0) === 0)
+                        || (normalizeCondition(condition) === 'caido' && c.hpCurrent === 0)
+                      ),
+                      conditionDurations: {},
+                      stabilized: c.hpCurrent === 0 && hasCondition(c, 'caido') ? c.stabilized : false,
+                    }
+                : c)
+            }));
+            effectDetail = `Removeu todos os status negativos`;
+          } else {
+            // Busca variação da condição (ex: Veneno / Envenenado)
+            const targetCond = itemTarget.conditions.find((condition) =>
+              normalizeCondition(condition) === normalizeCondition(item.conditionTarget || '')
+            );
+            if (targetCond) {
+              toggleCondition(itemTarget.instanceId, targetCond);
+              effectDetail = `Removeu o status negativo **${targetCond}**`;
+            } else {
+              effectDetail = `Nenhum efeito: alvo não possuía ${item.conditionTarget}`;
+            }
+          }
+        } else if (item.effectType === 'drain_pf') {
+          const drain = parseInt(item.value) || 2;
+          alterResource(itemTarget.instanceId, -drain);
+          effectDetail = `Drenou **-${drain} PF** do alvo!`;
+        } else if (item.effectType === 'inflict_condition') {
+          const condToApply = item.conditionTarget || 'Tontura';
+          if (!hasCondition(itemTarget, normalizeCondition(condToApply))) {
+            applyCondition(itemTarget.instanceId, condToApply);
+          }
+          effectDetail = `Infligiu a condição **${condToApply}**${itemTarget.conditionDurations?.[normalizeCondition(condToApply)] ? ` por ${itemTarget.conditionDurations[normalizeCondition(condToApply)]} rodada(s)` : ''}`;
+        } else if (item.effectType === 'reaction') {
+          setCombat((prev) => ({
+            ...prev,
+            combatants: prev.combatants.map((combatant) => combatant.instanceId === itemTarget.instanceId
+              ? { ...combatant, reactionsRemaining: (combatant.reactionsRemaining ?? 1) + 1 }
+              : combatant),
+          }));
+          effectDetail = `Concedeu **+1 Reação adicional** na rodada atual`;
+        } else if (item.effectType === 'buff') {
+          effectDetail = `Concedeu bônus de **${item.value}** até o final da cena`;
+        } else if (item.effectType === 'damage') {
+          const dmg = parseInt(item.value) || 5;
+          alterHp(itemTarget.instanceId, -dmg);
+          effectDetail = `Causou ${dmg} de dano`;
+        }
+
+        showToast(`🧪 ${actor.name} usou ${item.name} em ${itemTarget.name}!`);
+        addFeedEvent({
+          type: 'item',
+          title: `🧪 ${actor.name} usou ${item.name}`,
+          badge: 'Item',
+          badgeColor: 'bg-emerald-950 text-emerald-400 border-emerald-800',
+          detail: `Alvo: **${itemTarget.name}**\n${effectDetail}`
+        });
+      }
+    }
+  }, [pendingAction, combat, alterHp, alterResource, setResourceDirect, toggleCondition, applyCondition, addDiceLog, addFeedEvent, showToast, closeTargetModal]);
+
+  const rollCombatAction = useCallback((instanceId, actionText) => {
+    const c = combat.combatants.find(i => i.instanceId === instanceId);
+    if (!c) return;
+    const blocked = actionBlockReason(c, 'ability');
+    const silenceBlocked = hasCondition(c, 'silenciado')
+      && /vocal|concentra|pf|pontos de foco/i.test(actionText);
+    if (blocked || silenceBlocked) {
+      showToast(`${c.name} ${blocked || 'está Silenciado e não pode usar essa habilidade'}.`, 'error');
+      return;
+    }
+
+    if (hasCondition(c, 'tontura') && Math.random() < 0.5) {
+      showToast(`😵 ${c.name} está com Tontura e a ação falhou pelo desequilíbrio!`, 'error');
+      addFeedEvent({
+        type: 'combat',
+        title: `😵 ${c.name} falhou pelo desequilíbrio`,
+        badge: 'Tontura (50%)',
+        badgeColor: 'bg-amber-950 text-amber-400 border-amber-800',
+        detail: 'A ação falhou pelo efeito de 50% de chance de falha da condição Tontura.',
+      });
+      return;
+    }
+
+    if (/magia inata/i.test(actionText)) {
+      setCombat((prev) => ({
+        ...prev,
+        combatants: prev.combatants.map((combatant) => combatant.instanceId === instanceId
+          ? {
+              ...applyActiveEffect(combatant, {
+                id: 'magia-inata',
+                name: 'Magia Inata',
+                description: 'A próxima magia conjurada não consumirá Pontos de Foco.',
+                durationLabel: 'Até conjurar uma magia',
+                remainingRounds: null,
+              }),
+              freeNextSpell: true,
+            }
+          : combatant),
+      }));
+      showToast(`${c.name} preparou Magia Inata: a próxima magia não custará PF.`);
+      addFeedEvent({
+        type: 'spell',
+        title: `${c.name} ativou Magia Inata`,
+        badge: 'Próxima magia: 0 PF',
+        badgeColor: 'bg-emerald-950 text-emerald-300 border-emerald-800',
+        detail: 'A próxima magia conjurada por este personagem não consumirá Pontos de Foco.',
+      });
+      return;
+    }
+
+    const hitMatch = actionText.match(/([+-]\d+)\s*acerto/i) || actionText.match(/([+-]\d+)/);
+    const hitBonus = hitMatch ? parseInt(hitMatch[1]) : 0;
+    const diceMatch = actionText.match(/(\d+)d(\d+)(?:\s*([+-]\s*\d+))?/i);
+
+    let attrKey = 'for';
+    const textUp = actionText.toUpperCase();
+    if (textUp.includes('AGI') || textUp.includes('DES')) attrKey = 'agi';
+    else if (textUp.includes('INT')) attrKey = 'int';
+    else if (textUp.includes('PRE') || textUp.includes('SAB')) attrKey = 'pre';
+    else if (textUp.includes('VIG') || textUp.includes('CON')) attrKey = 'vig';
+    else {
+      const forVal = c.attributes?.for ?? 1;
+      const agiVal = c.attributes?.agi ?? c.attributes?.des ?? 1;
+      attrKey = agiVal > forVal ? 'agi' : 'for';
+    }
+
+    const attrVal = c.attributes?.[attrKey] ?? 1;
+    const isExhausted = hasCondition(c, 'exausto') || (c.resourceCurrent === 0 && (c.resourceMax ?? 0) > 0);
+
+    const conditionBonus = (hasCondition(c, 'perturbado') ? -2 : 0)
+      - (/ataque|atacar|golpe|disparo/i.test(actionText) ? getActiveEffectValue(c, 'attackPenalty') : 0);
+    const rollResult = rollEcosAttributeTest(attrVal, hitBonus + conditionBonus, isExhausted);
+    const hitTotal = rollResult.total;
+
+    let rollDetail = `Teste (${attrKey.toUpperCase()}: ${attrVal}): ${rollResult.formulaText}`;
+
+    if (diceMatch) {
+      const numDice = parseInt(diceMatch[1]);
+      const diceSides = parseInt(diceMatch[2]);
+      const damageMod = diceMatch[3] ? parseInt(diceMatch[3].replace(/\s+/g, '')) : 0;
+
+      const damageRolls = rollDamageDice(numDice, diceSides, rollResult.isCritSuccess);
+      const damageSum = damageRolls.reduce((sum, roll) => sum + roll, 0);
+      const total = damageSum + damageMod;
+      const maximumDamageLabel = rollResult.isCritSuccess ? ' (Dano máximo crítico)' : '';
+      rollDetail += ` | Dano/Efeito: [${damageRolls.join(', ')}]${maximumDamageLabel} = ${total}`;
+    }
+
+    addDiceLog({
+      time: formatTime(),
+      sides: 20,
+      count: rollResult.diceCount,
+      mod: hitBonus + conditionBonus,
+      rolls: rollResult.rolls,
+      total: hitTotal,
+      customText: `⚡ **${c.name}** usou "${actionText}":\n${rollDetail}`
+    });
+
+    showToast(`${c.name} usou "${actionText.split('(')[0].trim()}"!`);
+    addFeedEvent({
+      type: 'combat',
+      title: `⚡ ${c.name} usou habilidade`,
+      badge: rollResult.isCritSuccess ? 'Crítico!' : 'Habilidade',
+      badgeColor: rollResult.isCritSuccess ? 'bg-amber-950 text-amber-300 border-amber-600' : 'bg-amber-950 text-amber-400 border-amber-800',
+      detail: `Habilidade: **${actionText.split('(')[0].trim()}**\n${rollDetail}`
+    });
+  }, [combat.combatants, addDiceLog, addFeedEvent, showToast]);
+
+  return (
+    <CombatContext.Provider
+      value={{
+        selectedForCombat,
+        toggleSelectForCombat,
+        selectAllForCombat,
+        combat,
+        startCombat,
+        endCombat,
+        nextTurn,
+        prevTurn,
+        alterHp,
+        setHpDirect,
+        alterResource,
+        setResourceDirect,
+        updateCombatantInit,
+        toggleCondition,
+        stabilizeCombatant,
+        calmCombatant,
+        calmMadness,
+        stopBleeding,
+        extinguishFire,
+        wakeCombatant,
+        pendingAction,
+        openTargetModal,
+        closeTargetModal,
+        executePendingAction,
+        rollCombatAction
+      }}
+    >
+      {children}
+    </CombatContext.Provider>
+  );
+}
+
+export function useCombat() {
+  const ctx = useContext(CombatContext);
+  if (!ctx) throw new Error('useCombat must be used within CombatProvider');
+  return ctx;
+}
