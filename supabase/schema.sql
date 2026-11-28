@@ -403,7 +403,7 @@ create policy "Masters and owners update characters"
     and (owner_user_id is null or public.is_campaign_member(campaign_id, owner_user_id))
     and (
       public.is_campaign_master(campaign_id)
-      or (owner_user_id = auth.uid() and created_by = auth.uid())
+      or owner_user_id = auth.uid()
     )
   );
 

@@ -1,7 +1,8 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { loadStoredData, saveStoredData, saveStoredDataDebounced } from '../utils/storage.js';
 import { getInitialCharacters, generateId } from '../data/initialData.js';
 import { WEAPON_PRESETS, SPELL_PRESETS, CONSUMABLE_PRESETS } from '../constants/presets.js';
+import { supabase, isSupabaseConfigured } from '../lib/supabase.js';
 import { useToast } from './ToastContext.jsx';
 import { useProfiles } from './ProfileContext.jsx';
 
@@ -21,6 +22,45 @@ const CHARACTER_STRING_FIELDS = ['type', 'race', 'characterClass', 'lineage', 'g
 
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function createCharacterId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return generateId();
+}
+
+function rowToCharacter(row) {
+  const sheetData = isRecord(row.sheet_data) ? row.sheet_data : {};
+  return {
+    ...sheetData,
+    id: row.id,
+    name: row.name,
+    type: row.character_type || sheetData.type || 'Jogador',
+    ownerProfileId: row.owner_user_id || '',
+  };
+}
+
+function characterToRow(character, campaignId, includeId = false) {
+  const {
+    id,
+    name,
+    type,
+    ownerProfileId,
+    ...sheetData
+  } = character;
+  const payload = {
+    owner_user_id: ownerProfileId || null,
+    name: (typeof name === 'string' ? name.trim() : '') || 'Sem Nome',
+    character_type: type || 'Jogador',
+    sheet_data: sheetData,
+  };
+  if (includeId) {
+    payload.id = id;
+    payload.campaign_id = campaignId;
+  }
+  return payload;
 }
 
 function isCharacterExport(value) {
@@ -46,9 +86,12 @@ function downloadJson(data, fileName) {
 
 export function CharacterProvider({ children }) {
   const { showToast } = useToast();
-  const { currentProfile, isMaster } = useProfiles();
+  const { activeCampaign, currentProfile, isMaster, user } = useProfiles();
+  const activeCampaignId = activeCampaign?.id || null;
+  const useRemoteStorage = isSupabaseConfigured && Boolean(supabase);
 
   const [characters, setCharacters] = useState(() => {
+    if (useRemoteStorage) return [];
     const saved = loadStoredData();
     if (saved && Array.isArray(saved.characters) && saved.characters.length > 0) {
       return saved.characters;
@@ -61,6 +104,10 @@ export function CharacterProvider({ children }) {
   const [editingCharacter, setEditingCharacter] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [viewingCharacter, setViewingCharacter] = useState(null);
+  const syncTimersRef = useRef(new Map());
+  const charactersRef = useRef(characters);
+  charactersRef.current = characters;
+
   const visibleCharacters = useMemo(() => (
     isMaster
       ? characters
@@ -72,14 +119,91 @@ export function CharacterProvider({ children }) {
   const compendiumSpells = SPELL_PRESETS;
   const compendiumConsumables = CONSUMABLE_PRESETS;
 
-  // Persiste no localStorage
+  const reloadCharacters = useCallback(async () => {
+    if (!useRemoteStorage) return;
+    if (!user || !activeCampaignId) {
+      setCharacters([]);
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from('characters')
+      .select('id, campaign_id, owner_user_id, name, character_type, sheet_data, created_at')
+      .eq('campaign_id', activeCampaignId)
+      .order('created_at', { ascending: true });
+
+    if (error) {
+      showToast(`Erro ao carregar fichas: ${error.message}`, 'error');
+      return;
+    }
+
+    setCharacters((data || []).map(rowToCharacter));
+  }, [activeCampaignId, showToast, useRemoteStorage, user]);
+
   useEffect(() => {
+    if (!useRemoteStorage) return undefined;
+    reloadCharacters();
+
+    if (!user || !activeCampaignId) return undefined;
+    const channel = supabase
+      .channel(`characters:${activeCampaignId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'characters',
+          filter: `campaign_id=eq.${activeCampaignId}`,
+        },
+        () => {
+          reloadCharacters();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [activeCampaignId, reloadCharacters, useRemoteStorage, user]);
+
+  useEffect(() => {
+    const timers = syncTimersRef.current;
+    return () => {
+      timers.forEach((timerId) => window.clearTimeout(timerId));
+      timers.clear();
+    };
+  }, [activeCampaignId]);
+
+  // Persiste no localStorage apenas no modo local
+  useEffect(() => {
+    if (useRemoteStorage) return;
     const current = loadStoredData() || {};
     saveStoredDataDebounced({
       ...current,
       characters
     });
-  }, [characters]);
+  }, [characters, useRemoteStorage]);
+
+  const scheduleCharacterUpdate = useCallback((character) => {
+    if (!useRemoteStorage || !activeCampaignId || !character?.id) return;
+    const existingTimer = syncTimersRef.current.get(character.id);
+    if (existingTimer) window.clearTimeout(existingTimer);
+
+    const timerId = window.setTimeout(async () => {
+      syncTimersRef.current.delete(character.id);
+      const { error } = await supabase
+        .from('characters')
+        .update(characterToRow(character, activeCampaignId, false))
+        .eq('id', character.id)
+        .eq('campaign_id', activeCampaignId);
+
+      if (error) {
+        showToast(`Erro ao sincronizar ficha: ${error.message}`, 'error');
+      }
+    }, 350);
+
+    syncTimersRef.current.set(character.id, timerId);
+  }, [activeCampaignId, showToast, useRemoteStorage]);
 
   const openModal = useCallback((char = null) => {
     setViewingCharacter(null);
@@ -103,17 +227,24 @@ export function CharacterProvider({ children }) {
   }, []);
 
   const updateCharacterStats = useCallback((id, stats) => {
-    setCharacters(prev => prev.map(character => (
-      character.id === id ? { ...character, ...stats } : character
-    )));
+    let updatedCharacter = null;
+    setCharacters(prev => prev.map(character => {
+      if (character.id !== id) return character;
+      updatedCharacter = { ...character, ...stats };
+      return updatedCharacter;
+    }));
     setViewingCharacter(prev => (
       prev?.id === id ? { ...prev, ...stats } : prev
     ));
-  }, []);
+    if (updatedCharacter) {
+      scheduleCharacterUpdate(updatedCharacter);
+    }
+  }, [scheduleCharacterUpdate]);
 
   const updateCombatantEffects = useCallback((combatants) => {
     if (!Array.isArray(combatants)) return;
 
+    const changedCharacters = [];
     setCharacters(prev => prev.map(character => {
       const combatant = combatants.find(item => item.id === character.id);
       if (!combatant) return character;
@@ -136,8 +267,12 @@ export function CharacterProvider({ children }) {
       const consumablesChanged = JSON.stringify(character.consumables || []) !== JSON.stringify(consumables);
       if (!conditionsChanged && !durationsChanged && !effectsChanged && !longRestUsesChanged && !freeSpellChanged && !consumablesChanged) return character;
 
-      return { ...character, conditions, conditionDurations, activeEffects, longRestAbilitiesUsed, freeNextSpell, consumables };
+      const nextCharacter = { ...character, conditions, conditionDurations, activeEffects, longRestAbilitiesUsed, freeNextSpell, consumables };
+      changedCharacters.push(nextCharacter);
+      return nextCharacter;
     }));
+
+    changedCharacters.forEach((character) => scheduleCharacterUpdate(character));
 
     setViewingCharacter(prev => {
       if (!prev) return prev;
@@ -164,56 +299,121 @@ export function CharacterProvider({ children }) {
 
       return { ...prev, conditions, conditionDurations, activeEffects, longRestAbilitiesUsed, freeNextSpell, consumables };
     });
-  }, []);
+  }, [scheduleCharacterUpdate]);
 
-  const saveCharacter = useCallback((charData) => {
-    setCharacters(prev => {
-      const index = charData.id ? prev.findIndex(c => c.id === charData.id) : -1;
-      const ownerProfileId = isMaster
-        ? (typeof charData.ownerProfileId === 'string' ? charData.ownerProfileId : '')
-        : index !== -1
-          ? (prev[index].ownerProfileId || '')
-          : (currentProfile?.id || '');
-      const characterToSave = { ...charData, ownerProfileId };
+  const saveCharacter = useCallback(async (charData) => {
+    const prev = charactersRef.current;
+    const index = charData.id ? prev.findIndex(c => c.id === charData.id) : -1;
+    const ownerProfileId = isMaster
+      ? (typeof charData.ownerProfileId === 'string' ? charData.ownerProfileId : '')
+      : index !== -1
+        ? (prev[index].ownerProfileId || '')
+        : (currentProfile?.id || '');
+    const characterToSave = { ...charData, ownerProfileId };
+
+    if (useRemoteStorage) {
+      if (!activeCampaignId) {
+        showToast('Selecione uma campanha antes de salvar fichas.', 'error');
+        return;
+      }
 
       if (index !== -1) {
-        const updated = [...prev];
-        updated[index] = characterToSave;
+        const { error } = await supabase
+          .from('characters')
+          .update(characterToRow(characterToSave, activeCampaignId, false))
+          .eq('id', characterToSave.id)
+          .eq('campaign_id', activeCampaignId);
+
+        if (error) {
+          showToast(`Erro ao atualizar ficha: ${error.message}`, 'error');
+          return;
+        }
+
+        setCharacters(current => current.map(c => (c.id === characterToSave.id ? characterToSave : c)));
+        showToast(`Ficha de "${characterToSave.name}" atualizada!`);
+      } else {
+        const newChar = { ...characterToSave, id: charData.id || createCharacterId() };
+        const { error } = await supabase
+          .from('characters')
+          .insert(characterToRow(newChar, activeCampaignId, true));
+
+        if (error) {
+          showToast(`Erro ao criar ficha: ${error.message}`, 'error');
+          return;
+        }
+
+        setCharacters(current => [...current, newChar]);
+        showToast(`Ficha de "${newChar.name}" criada com sucesso!`);
+      }
+
+      closeModal();
+      return;
+    }
+
+    setCharacters(current => {
+      const currentIndex = charData.id ? current.findIndex(c => c.id === charData.id) : -1;
+      if (currentIndex !== -1) {
+        const updated = [...current];
+        updated[currentIndex] = characterToSave;
         showToast(`Ficha de "${characterToSave.name}" atualizada!`);
         return updated;
       }
       const newChar = { ...characterToSave, id: charData.id || generateId() };
       showToast(`Ficha de "${newChar.name}" criada com sucesso!`);
-      return [...prev, newChar];
+      return [...current, newChar];
     });
     closeModal();
-  }, [closeModal, currentProfile?.id, isMaster, showToast]);
+  }, [activeCampaignId, closeModal, currentProfile?.id, isMaster, showToast, useRemoteStorage]);
 
-  const duplicateCharacter = useCallback((id) => {
+  const duplicateCharacter = useCallback(async (id) => {
     const original = characters.find(c => c.id === id);
     if (!original) return;
 
     const copy = JSON.parse(JSON.stringify(original));
-    copy.id = generateId();
+    copy.id = useRemoteStorage ? createCharacterId() : generateId();
     copy.name = `${original.name} (Cópia)`;
     if (!isMaster) copy.ownerProfileId = currentProfile?.id || '';
 
+    if (useRemoteStorage) {
+      if (!activeCampaignId) return;
+      const { error } = await supabase
+        .from('characters')
+        .insert(characterToRow(copy, activeCampaignId, true));
+      if (error) {
+        showToast(`Erro ao duplicar ficha: ${error.message}`, 'error');
+        return;
+      }
+    }
+
     setCharacters(prev => [...prev, copy]);
     showToast(`Cópia da ficha de "${original.name}" criada.`);
-  }, [characters, currentProfile?.id, isMaster, showToast]);
+  }, [activeCampaignId, characters, currentProfile?.id, isMaster, showToast, useRemoteStorage]);
 
-  const deleteCharacter = useCallback((id) => {
+  const deleteCharacter = useCallback(async (id) => {
     const char = characters.find(c => c.id === id);
     if (!char) return;
 
-    if (window.confirm(`Tem certeza que deseja excluir a ficha de "${char.name}"?`)) {
-      setCharacters(prev => prev.filter(c => c.id !== id));
-      showToast('Ficha removida.');
+    if (!window.confirm(`Tem certeza que deseja excluir a ficha de "${char.name}"?`)) return;
+
+    if (useRemoteStorage) {
+      if (!activeCampaignId) return;
+      const { error } = await supabase
+        .from('characters')
+        .delete()
+        .eq('id', id)
+        .eq('campaign_id', activeCampaignId);
+      if (error) {
+        showToast(`Erro ao excluir ficha: ${error.message}`, 'error');
+        return;
+      }
     }
-  }, [characters, showToast]);
+
+    setCharacters(prev => prev.filter(c => c.id !== id));
+    showToast('Ficha removida.');
+  }, [activeCampaignId, characters, showToast, useRemoteStorage]);
 
   const exportData = useCallback(() => {
-    const data = loadStoredData() || { characters };
+    const data = useRemoteStorage ? { characters } : (loadStoredData() || { characters });
     const charactersToExport = isMaster
       ? (Array.isArray(data.characters) ? data.characters : characters)
       : visibleCharacters;
@@ -222,7 +422,7 @@ export function CharacterProvider({ children }) {
       `ecos_de_gaia_backup_${new Date().toISOString().slice(0, 10)}.json`
     );
     showToast('Backup exportado com sucesso!');
-  }, [characters, isMaster, showToast, visibleCharacters]);
+  }, [characters, isMaster, showToast, useRemoteStorage, visibleCharacters]);
 
   const exportCharacter = useCallback((character) => {
     if (!character || typeof character.name !== 'string' || !character.name.trim()) {
@@ -238,7 +438,7 @@ export function CharacterProvider({ children }) {
   const importData = useCallback((file) => {
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (e) => {
+    reader.onload = async (e) => {
       try {
         const imported = JSON.parse(e.target.result);
         if (imported && Array.isArray(imported.characters)) {
@@ -254,6 +454,36 @@ export function CharacterProvider({ children }) {
                   : (currentProfile?.id || ''),
               };
             });
+
+          if (useRemoteStorage) {
+            if (!activeCampaignId) {
+              showToast('Selecione uma campanha antes de importar dados.', 'error');
+              return;
+            }
+            const normalized = nextCharacters
+              .filter((character) => isRecord(character) && typeof character.name === 'string' && character.name.trim())
+              .map((character) => ({
+                ...character,
+                id: character.id || createCharacterId(),
+                ownerProfileId: isMaster ? (character.ownerProfileId || '') : (currentProfile?.id || ''),
+              }));
+
+            const { error } = await supabase
+              .from('characters')
+              .upsert(normalized.map((character) => characterToRow(character, activeCampaignId, true)), {
+                onConflict: 'id',
+              });
+
+            if (error) {
+              showToast(`Erro ao importar fichas: ${error.message}`, 'error');
+              return;
+            }
+
+            await reloadCharacters();
+            showToast('Dados importados com sucesso!');
+            return;
+          }
+
           const nextData = { ...imported, characters: nextCharacters };
           setCharacters(nextCharacters);
           saveStoredData(nextData);
@@ -266,13 +496,13 @@ export function CharacterProvider({ children }) {
       }
     };
     reader.readAsText(file);
-  }, [characters, currentProfile?.id, isMaster, showToast]);
+  }, [activeCampaignId, characters, currentProfile?.id, isMaster, reloadCharacters, showToast, useRemoteStorage]);
 
   const importCharacter = useCallback((file) => {
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       let imported;
       try {
         imported = JSON.parse(String(reader.result));
@@ -289,10 +519,25 @@ export function CharacterProvider({ children }) {
 
       const character = {
         ...imported,
-        id: generateId(),
+        id: useRemoteStorage ? createCharacterId() : generateId(),
         name: imported.name.trim(),
         ownerProfileId: isMaster ? '' : (currentProfile?.id || ''),
       };
+
+      if (useRemoteStorage) {
+        if (!activeCampaignId) {
+          showToast('Selecione uma campanha antes de importar fichas.', 'error');
+          return;
+        }
+        const { error } = await supabase
+          .from('characters')
+          .insert(characterToRow(character, activeCampaignId, true));
+        if (error) {
+          showToast(`Erro ao importar ficha: ${error.message}`, 'error');
+          return;
+        }
+      }
+
       setCharacters((previous) => [...previous, character]);
       showToast(`Ficha de "${character.name}" importada como uma nova ficha.`);
     };
@@ -300,7 +545,7 @@ export function CharacterProvider({ children }) {
       showToast('Não foi possível ler o arquivo selecionado.', 'error');
     };
     reader.readAsText(file);
-  }, [currentProfile?.id, isMaster, showToast]);
+  }, [activeCampaignId, currentProfile?.id, isMaster, showToast, useRemoteStorage]);
 
   return (
     <CharacterContext.Provider
