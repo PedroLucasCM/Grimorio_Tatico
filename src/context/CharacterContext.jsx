@@ -1,8 +1,9 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { loadStoredData, saveStoredData, saveStoredDataDebounced } from '../utils/storage.js';
 import { getInitialCharacters, generateId } from '../data/initialData.js';
 import { WEAPON_PRESETS, SPELL_PRESETS, CONSUMABLE_PRESETS } from '../constants/presets.js';
 import { useToast } from './ToastContext.jsx';
+import { useProfiles } from './ProfileContext.jsx';
 
 const CharacterContext = createContext(null);
 
@@ -45,6 +46,7 @@ function downloadJson(data, fileName) {
 
 export function CharacterProvider({ children }) {
   const { showToast } = useToast();
+  const { currentProfile, isMaster } = useProfiles();
 
   const [characters, setCharacters] = useState(() => {
     const saved = loadStoredData();
@@ -59,6 +61,11 @@ export function CharacterProvider({ children }) {
   const [editingCharacter, setEditingCharacter] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [viewingCharacter, setViewingCharacter] = useState(null);
+  const visibleCharacters = useMemo(() => (
+    isMaster
+      ? characters
+      : characters.filter((character) => character.ownerProfileId === currentProfile?.id)
+  ), [characters, currentProfile?.id, isMaster]);
 
   // Catálogos do compêndio
   const compendiumWeapons = WEAPON_PRESETS;
@@ -161,21 +168,26 @@ export function CharacterProvider({ children }) {
 
   const saveCharacter = useCallback((charData) => {
     setCharacters(prev => {
-      if (charData.id) {
-        const index = prev.findIndex(c => c.id === charData.id);
-        if (index !== -1) {
-          const updated = [...prev];
-          updated[index] = charData;
-          showToast(`Ficha de "${charData.name}" atualizada!`);
-          return updated;
-        }
+      const index = charData.id ? prev.findIndex(c => c.id === charData.id) : -1;
+      const ownerProfileId = isMaster
+        ? (typeof charData.ownerProfileId === 'string' ? charData.ownerProfileId : '')
+        : index !== -1
+          ? (prev[index].ownerProfileId || '')
+          : (currentProfile?.id || '');
+      const characterToSave = { ...charData, ownerProfileId };
+
+      if (index !== -1) {
+        const updated = [...prev];
+        updated[index] = characterToSave;
+        showToast(`Ficha de "${characterToSave.name}" atualizada!`);
+        return updated;
       }
-      const newChar = { ...charData, id: charData.id || generateId() };
+      const newChar = { ...characterToSave, id: charData.id || generateId() };
       showToast(`Ficha de "${newChar.name}" criada com sucesso!`);
       return [...prev, newChar];
     });
     closeModal();
-  }, [closeModal, showToast]);
+  }, [closeModal, currentProfile?.id, isMaster, showToast]);
 
   const duplicateCharacter = useCallback((id) => {
     const original = characters.find(c => c.id === id);
@@ -184,10 +196,11 @@ export function CharacterProvider({ children }) {
     const copy = JSON.parse(JSON.stringify(original));
     copy.id = generateId();
     copy.name = `${original.name} (Cópia)`;
+    if (!isMaster) copy.ownerProfileId = currentProfile?.id || '';
 
     setCharacters(prev => [...prev, copy]);
     showToast(`Cópia da ficha de "${original.name}" criada.`);
-  }, [characters, showToast]);
+  }, [characters, currentProfile?.id, isMaster, showToast]);
 
   const deleteCharacter = useCallback((id) => {
     const char = characters.find(c => c.id === id);
@@ -201,9 +214,15 @@ export function CharacterProvider({ children }) {
 
   const exportData = useCallback(() => {
     const data = loadStoredData() || { characters };
-    downloadJson(data, `ecos_de_gaia_backup_${new Date().toISOString().slice(0, 10)}.json`);
+    const charactersToExport = isMaster
+      ? (Array.isArray(data.characters) ? data.characters : characters)
+      : visibleCharacters;
+    downloadJson(
+      { ...data, characters: charactersToExport },
+      `ecos_de_gaia_backup_${new Date().toISOString().slice(0, 10)}.json`
+    );
     showToast('Backup exportado com sucesso!');
-  }, [characters, showToast]);
+  }, [characters, isMaster, showToast, visibleCharacters]);
 
   const exportCharacter = useCallback((character) => {
     if (!character || typeof character.name !== 'string' || !character.name.trim()) {
@@ -223,8 +242,21 @@ export function CharacterProvider({ children }) {
       try {
         const imported = JSON.parse(e.target.result);
         if (imported && Array.isArray(imported.characters)) {
-          setCharacters(imported.characters);
-          saveStoredData(imported);
+          const nextCharacters = isMaster
+            ? imported.characters
+            : imported.characters.map((character) => {
+              if (!isRecord(character)) return character;
+              const existing = characters.find((savedCharacter) => savedCharacter.id === character.id);
+              return {
+                ...character,
+                ownerProfileId: existing
+                  ? (existing.ownerProfileId || '')
+                  : (currentProfile?.id || ''),
+              };
+            });
+          const nextData = { ...imported, characters: nextCharacters };
+          setCharacters(nextCharacters);
+          saveStoredData(nextData);
           showToast('Dados importados com sucesso!');
         } else {
           showToast('Arquivo JSON inválido.', 'error');
@@ -234,7 +266,7 @@ export function CharacterProvider({ children }) {
       }
     };
     reader.readAsText(file);
-  }, [showToast]);
+  }, [characters, currentProfile?.id, isMaster, showToast]);
 
   const importCharacter = useCallback((file) => {
     if (!file) return;
@@ -259,6 +291,7 @@ export function CharacterProvider({ children }) {
         ...imported,
         id: generateId(),
         name: imported.name.trim(),
+        ownerProfileId: isMaster ? '' : (currentProfile?.id || ''),
       };
       setCharacters((previous) => [...previous, character]);
       showToast(`Ficha de "${character.name}" importada como uma nova ficha.`);
@@ -267,12 +300,13 @@ export function CharacterProvider({ children }) {
       showToast('Não foi possível ler o arquivo selecionado.', 'error');
     };
     reader.readAsText(file);
-  }, [showToast]);
+  }, [currentProfile?.id, isMaster, showToast]);
 
   return (
     <CharacterContext.Provider
       value={{
         characters,
+        visibleCharacters,
         categoryFilter,
         setCategoryFilter,
         searchQuery,

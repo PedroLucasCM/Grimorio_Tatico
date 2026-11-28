@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useCharacters } from "../../context/CharacterContext.jsx";
 import { useToast } from "../../context/ToastContext.jsx";
+import { useProfiles } from "../../context/ProfileContext.jsx";
 import {
   ECOS_RACES,
   ECOS_CLASSES,
@@ -18,6 +19,8 @@ import {
   calculateEcosMovement,
   calculateEcosInitBonus,
   buildPermanentPassiveEffects,
+  getArmorRules,
+  getArmorAdjustedStats,
 } from "../../constants/rules.js";
 
 function buildPassiveEffectList(raceId, className, godId, lineageId = "") {
@@ -64,6 +67,7 @@ async function optimizeAvatar(file) {
 export default function CharacterModal() {
   const { isModalOpen, editingCharacter, closeModal, saveCharacter, compendiumWeapons, compendiumSpells, compendiumConsumables } = useCharacters();
   const { showToast } = useToast();
+  const { profiles, currentProfile, isMaster } = useProfiles();
   const avatarInputRef = useRef(null);
 
   // Estado para o popup de descrição da perícia
@@ -143,6 +147,13 @@ export default function CharacterModal() {
 
       const finalAttrs = calculateFinalAttributes(baseAttrs, race, humanBonus);
       const characterClass = editingCharacter.characterClass || "Combatente";
+      const armorStats = getArmorAdjustedStats({
+        ...editingCharacter,
+        race,
+        characterClass,
+        armor: editingCharacter.armor || "medium",
+        attributes: finalAttrs,
+      });
       const availableLineages = Object.keys(ECOS_CLASSES[characterClass]?.lineages || {});
       const lineage = availableLineages.includes(editingCharacter.lineage)
         ? editingCharacter.lineage
@@ -160,6 +171,7 @@ export default function CharacterModal() {
       setFormData({
         id: editingCharacter.id,
         name: editingCharacter.name || "",
+        ownerProfileId: editingCharacter.ownerProfileId || "",
         type: editingCharacter.type || "Jogador",
         race,
         humanBonusAttr: humanBonus,
@@ -167,13 +179,14 @@ export default function CharacterModal() {
         lineage,
         god: editingCharacter.god || "nenhum",
         armor: editingCharacter.armor || "medium",
+        armorRulesVersion: 2,
         description: editingCharacter.description || "",
         avatar: editingCharacter.avatar || "",
         hpMax: editingCharacter.hpMax ?? calculateEcosMaxPv(characterClass, finalAttrs.vig),
         resourceMax: editingCharacter.resourceMax ?? calculateEcosMaxPf(characterClass, finalAttrs.pre),
         humanityMax: editingCharacter.humanityMax ?? calculateEcosHumanity(characterClass),
-        defense: editingCharacter.defense ?? 15,
-        movement: editingCharacter.movement ?? calculateEcosMovement(finalAttrs.agi, race),
+        defense: armorStats.defense,
+        movement: armorStats.movement,
         initBonus: editingCharacter.initBonus ?? calculateEcosInitBonus(finalAttrs.agi, race, editingCharacter.god),
         baseAttributes: baseAttrs,
         attributes: finalAttrs,
@@ -205,6 +218,7 @@ export default function CharacterModal() {
       setFormData({
         id: "",
         name: "",
+        ownerProfileId: isMaster ? "" : currentProfile?.id || "",
         type: "Jogador",
         race: defaultRace,
         humanBonusAttr: defaultHumanBonus,
@@ -212,13 +226,14 @@ export default function CharacterModal() {
         lineage: "",
         god: "nenhum",
         armor: "medium",
+        armorRulesVersion: 2,
         description: "",
         avatar: "",
         hpMax: calculateEcosMaxPv(defaultClass, defaultFinal.vig),
         resourceMax: calculateEcosMaxPf(defaultClass, defaultFinal.pre),
         humanityMax: calculateEcosHumanity(defaultClass),
-        defense: calculateEcosDefense(armorBonus, defaultFinal.agi, defaultRace, defaultClass),
-        movement: calculateEcosMovement(defaultFinal.agi, defaultRace),
+        defense: calculateEcosDefense(armorBonus, defaultFinal.agi, defaultRace, defaultClass, 0, "medium", defaultFinal),
+        movement: calculateEcosMovement(defaultFinal.agi, defaultRace, 0, "medium", defaultFinal),
         initBonus: calculateEcosInitBonus(defaultFinal.agi, defaultRace, "nenhum"),
         baseAttributes: defaultBase,
         attributes: defaultFinal,
@@ -235,7 +250,7 @@ export default function CharacterModal() {
         autoCalculate: true,
       });
     }
-  }, [editingCharacter, isModalOpen]);
+  }, [currentProfile?.id, editingCharacter, isMaster, isModalOpen]);
 
   if (!isModalOpen) return null;
 
@@ -258,9 +273,27 @@ export default function CharacterModal() {
     if (avatarInputRef.current) avatarInputRef.current.value = '';
   };
 
+  const applyArmorCalculations = (updated) => {
+    const armor = ECOS_ARMORS.find((item) => item.id === updated.armor);
+    const agility = updated.attributes?.agi ?? 0;
+    return {
+      ...updated,
+      defense: calculateEcosDefense(
+        armor?.bonusCa || 0,
+        agility,
+        updated.race,
+        updated.characterClass,
+        0,
+        updated.armor,
+        updated.attributes
+      ),
+      movement: calculateEcosMovement(agility, updated.race, 0, updated.armor, updated.attributes),
+    };
+  };
+
   // Recálculo automático das estatísticas vitais oficiais de Ecos de Gaia
   const applyAutoCalculations = (updated) => {
-    if (!updated.autoCalculate) return updated;
+    if (!updated.autoCalculate) return applyArmorCalculations(updated);
 
     const baseAttrs = updated.baseAttributes || { for: 1, agi: 1, int: 1, vig: 1, pre: 1 };
     const humanBonus = updated.humanBonusAttr || "for";
@@ -274,10 +307,6 @@ export default function CharacterModal() {
     const resourceMax = calculateEcosMaxPf(updated.characterClass, pre);
     const humanityMax = calculateEcosHumanity(updated.characterClass);
 
-    const selectedArmor = ECOS_ARMORS.find((a) => a.id === updated.armor);
-    const armorBonus = selectedArmor ? selectedArmor.bonusCa : 0;
-    const defense = calculateEcosDefense(armorBonus, agi, updated.race, updated.characterClass);
-    const movement = calculateEcosMovement(agi, updated.race);
     const initBonus = calculateEcosInitBonus(agi, updated.race, updated.god);
 
     return {
@@ -286,9 +315,8 @@ export default function CharacterModal() {
       hpMax,
       resourceMax,
       humanityMax,
-      defense,
-      movement,
       initBonus,
+      ...applyArmorCalculations({ ...updated, attributes: finalAttrs }),
     };
   };
 
@@ -330,7 +358,7 @@ export default function CharacterModal() {
         baseAttributes: nextBase,
         attributes: nextAttrs,
       };
-      return prev.autoCalculate ? applyAutoCalculations(next) : next;
+      return prev.autoCalculate ? applyAutoCalculations(next) : applyArmorCalculations(next);
     });
   };
 
@@ -343,7 +371,7 @@ export default function CharacterModal() {
         humanBonusAttr: bonusAttr,
         attributes: nextAttrs,
       };
-      return prev.autoCalculate ? applyAutoCalculations(next) : next;
+      return prev.autoCalculate ? applyAutoCalculations(next) : applyArmorCalculations(next);
     });
   };
 
@@ -357,7 +385,7 @@ export default function CharacterModal() {
         passiveEffects: buildPassiveEffectList(raceId, prev.characterClass, prev.god, prev.lineage),
         attributes: nextAttrs,
       };
-      return prev.autoCalculate ? applyAutoCalculations(next) : next;
+      return prev.autoCalculate ? applyAutoCalculations(next) : applyArmorCalculations(next);
     });
   };
 
@@ -372,7 +400,7 @@ export default function CharacterModal() {
         passiveEffects: buildPassiveEffectList(prev.race, className, prev.god, lineage),
         humanityMax: calculateEcosHumanity(className),
       };
-      return prev.autoCalculate ? applyAutoCalculations(next) : next;
+      return prev.autoCalculate ? applyAutoCalculations(next) : applyArmorCalculations(next);
     });
   };
 
@@ -400,7 +428,7 @@ export default function CharacterModal() {
   const handleArmorChange = (armorId) => {
     setFormData((prev) => {
       const next = { ...prev, armor: armorId };
-      return prev.autoCalculate ? applyAutoCalculations(next) : next;
+      return prev.autoCalculate ? applyAutoCalculations(next) : applyArmorCalculations(next);
     });
   };
 
@@ -501,6 +529,7 @@ export default function CharacterModal() {
 
     saveCharacter({
       ...formData,
+      armorRulesVersion: 2,
       hpMax: Number(formData.hpMax) || 1,
       hpCurrent: Number(formData.hpMax) || 1,
       defense: Number(formData.defense) || 5,
@@ -541,12 +570,16 @@ export default function CharacterModal() {
   const selectedLineageObj = selectedClassObj?.lineages?.[formData.lineage];
   const selectedGodObj = ECOS_GODS.find((g) => g.id === formData.god);
   const selectedArmorObj = ECOS_ARMORS.find((a) => a.id === formData.armor);
+  const armorRules = getArmorRules(formData.armor, formData.attributes);
   const defenseBreakdown = {
     base: 5,
     armor: selectedArmorObj?.bonusCa || 0,
-    agility: formData.attributes?.agi || 0,
+    agility: armorRules.agilityDefenseCap === null || armorRules.agilityDefenseCap === undefined
+      ? formData.attributes?.agi || 0
+      : Math.min(formData.attributes?.agi || 0, armorRules.agilityDefenseCap),
     classBonus: formData.characterClass === "Combatente" ? 2 : 0,
     raceBonus: formData.race === "Argoniano" ? 2 : formData.race === "Rakshasa" ? 1 : 0,
+    vulnerablePenalty: armorRules.vulnerable ? 2 : 0,
   };
 
   return (
@@ -642,6 +675,25 @@ export default function CharacterModal() {
                 </select>
               </div>
 
+              {isMaster && (
+                <div>
+                  <label className="block text-[11px] font-semibold text-zinc-400 mb-1">Dono da Ficha</label>
+                  <select
+                    value={formData.ownerProfileId || ""}
+                    onChange={(e) => setFormData({ ...formData, ownerProfileId: e.target.value })}
+                    className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-sm text-zinc-200 focus:border-red-600 focus:outline-none"
+                  >
+                    <option value="">Sem dono</option>
+                    {formData.ownerProfileId && !profiles.some((profile) => profile.id === formData.ownerProfileId) && (
+                      <option value={formData.ownerProfileId}>Perfil removido</option>
+                    )}
+                    {profiles.map((profile) => (
+                      <option key={profile.id} value={profile.id}>{profile.name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               {/* Raça */}
               <div>
                 <label className="block text-[11px] font-semibold text-zinc-400 mb-1">Raça de Gaia</label>
@@ -727,7 +779,14 @@ export default function CharacterModal() {
                   ))}
                 </select>
                 {selectedArmorObj?.description && (
-                  <p className="mt-1 text-[10px] leading-relaxed text-zinc-500">{selectedArmorObj.description}</p>
+                  <>
+                    <p className="mt-1 text-[10px] leading-relaxed text-zinc-500">{selectedArmorObj.description}</p>
+                    {selectedArmorObj.id !== "none" && (
+                      <p className={`mt-1 text-[10px] font-semibold ${armorRules.meetsRequirements ? "text-emerald-400" : "text-amber-300"}`}>
+                        {armorRules.meetsRequirements ? "Requisitos atendidos." : "Atributos insuficientes: penalidades por armadura serão aplicadas."}
+                      </p>
+                    )}
+                  </>
                 )}
               </div>
             </div>
@@ -1040,6 +1099,7 @@ export default function CharacterModal() {
                       {defenseBreakdown.base} + {defenseBreakdown.armor} armadura + {defenseBreakdown.agility} AGI
                       {defenseBreakdown.classBonus ? ` + ${defenseBreakdown.classBonus} classe` : ""}
                       {defenseBreakdown.raceBonus ? ` + ${defenseBreakdown.raceBonus} raça` : ""}
+                      {defenseBreakdown.vulnerablePenalty ? ` - ${defenseBreakdown.vulnerablePenalty} Vulnerável` : ""}
                     </span>
                   </label>
                 </div>

@@ -9,8 +9,29 @@ Ficha digital e ferramenta de combate não oficial para o sistema de RPG Ecos de
 - Preparar e acompanhar combates, incluindo condições e efeitos.
 - Rolar dados e acompanhar eventos da sessão.
 - Salvar dados neste navegador e importar/exportar backups em JSON.
+- Entrar em contas Supabase; o Mestre pode gerenciar membros da campanha.
+- O Mestre pode atribuir cada ficha a um perfil.
 
-Os dados ficam no armazenamento local do navegador; não são sincronizados entre dispositivos. Exporte um backup para preservar ou transferir suas fichas.
+As contas, campanhas e membros usam Supabase. As fichas e o combate ainda ficam no armazenamento local deste navegador; por enquanto, não são sincronizados entre dispositivos.
+
+## Conexão Supabase
+
+1. Copie `.env.example` para `.env.local` e preencha `VITE_SUPABASE_URL` e `VITE_SUPABASE_PUBLISHABLE_KEY` com os valores do projeto Supabase.
+2. Reinicie o Vite depois de salvar o arquivo de ambiente.
+3. Execute [supabase/schema.sql](./supabase/schema.sql) uma vez no SQL Editor do projeto.
+4. Entre no Supabase CLI, vincule este repositório ao projeto e implante a função usada para criar/editar contas de jogadores:
+
+   ```powershell
+   npx supabase login
+   npx supabase link --project-ref SEU_PROJECT_REF
+   npx supabase functions deploy manage-campaign-member
+   ```
+
+   O arquivo `supabase/config.toml` já configura a verificação de JWT para essa função.
+
+O primeiro usuário pode criar uma conta no Grimório e então criar a campanha; ele se torna o Mestre dessa campanha. O Mestre pode criar contas de jogadores em Configurações. O arquivo `.env.local` é ignorado pelo Git; nunca coloque a chave `service_role` no frontend.
+
+As fichas e o combate ainda não foram migrados para o Supabase. Até essa etapa, entrar na mesma conta em outro dispositivo não sincroniza os dados locais.
 
 ## Requisitos
 

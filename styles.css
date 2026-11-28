@@ -4,6 +4,12 @@ body {
   color: #f4f4f5;
 }
 
+@media (min-width: 80rem) {
+  .header-branding {
+    transform: translateX(calc(40rem - 50vw));
+  }
+}
+
 .combatant-name-link {
   border-radius: 0.25rem;
   padding: 0 0.15rem;

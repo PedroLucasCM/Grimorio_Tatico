@@ -7,7 +7,7 @@ import {
   getConditionColor,
   normalizeConditionName,
 } from '../../constants/conditions.js';
-import { buildPermanentPassiveEffects } from '../../constants/rules.js';
+import { buildPermanentPassiveEffects, getArmorRules } from '../../constants/rules.js';
 
 function normalizeEffectName(name) {
   return String(name || '')
@@ -43,7 +43,7 @@ function isPassiveAbility(ability, passiveEffects = []) {
 }
 
 export default function CombatantCard({ combatant, isActive }) {
-  const { characters, openViewModal } = useCharacters();
+  const { visibleCharacters, openViewModal } = useCharacters();
   const {
     combat,
     alterHp,
@@ -74,18 +74,20 @@ export default function CombatantCard({ combatant, isActive }) {
   const activeDefenseBonus = (combatant.activeEffects || []).reduce((total, effect) => total + (effect.defenseBonus || 0), 0);
   const effectiveDefense = (combatant.defense ?? 10) + activeDefenseBonus
     - ((combatant.conditions || []).includes('Atordoado') ? 5 : 0);
+  const armorRules = getArmorRules(combatant.armor, combatant.attributes);
   const incapacitatingConditions = ['Caído', 'Paralisado', 'Petrificado', 'Inconsciente', 'Enlouquecido', 'Morto', 'Atordoado'];
   const cannotAct = (combatant.conditions || []).some(condition => incapacitatingConditions.includes(condition));
   const isSilenced = (combatant.conditions || []).some(condition => ['Silenciado', 'Silêncio'].includes(condition));
   const activeCombatant = combat.combatants[combat.turnIndex];
   const canActiveCombatantAssist = activeCombatant
     && !(activeCombatant.conditions || []).some(condition => incapacitatingConditions.includes(condition));
+  const canOpenCharacterSheet = visibleCharacters.some((character) => character.id === combatant.id);
   const passiveEffects = Array.isArray(combatant.passiveEffects)
     ? combatant.passiveEffects
     : buildPermanentPassiveEffects(combatant.race, combatant.characterClass, combatant.lineage, combatant.god);
   const openCombatantSheet = () => {
-    const character = characters.find((item) => item.id === combatant.id);
-    openViewModal(character ? { ...character, ...combatant } : combatant);
+    const character = visibleCharacters.find((item) => item.id === combatant.id);
+    if (character) openViewModal({ ...character, ...combatant });
   };
 
   const handleWeaponClick = (wIdx) => {
@@ -175,9 +177,10 @@ export default function CombatantCard({ combatant, isActive }) {
                 <button
                   type="button"
                   onClick={openCombatantSheet}
+                  disabled={!canOpenCharacterSheet}
                   data-character-type={combatant.type}
-                  className="combatant-name-link text-zinc-100 focus:outline-none focus-visible:underline"
-                  title={`Abrir ficha de ${combatant.name}`}
+                  className="combatant-name-link text-zinc-100 focus:outline-none focus-visible:underline disabled:cursor-default"
+                  title={canOpenCharacterSheet ? `Abrir ficha de ${combatant.name}` : 'Esta ficha não pertence ao seu perfil'}
                 >
                   {combatant.name}
                 </button>
@@ -201,6 +204,19 @@ export default function CombatantCard({ combatant, isActive }) {
                 <span className="text-[10px] px-1.5 py-0.2 bg-amber-950 text-amber-300 rounded border border-amber-900 font-bold">
                   Reações: {combatant.reactionsRemaining ?? 1}
                 </span>
+                <span className="text-[10px] px-1.5 py-0.2 bg-zinc-950 text-zinc-300 rounded border border-zinc-800 font-bold">
+                  Deslocamento: {combatant.movement} m
+                </span>
+                {armorRules.physicalResistance > 0 && (
+                  <span className="text-[10px] px-1.5 py-0.2 bg-sky-950 text-sky-300 rounded border border-sky-900 font-bold">
+                    RD física: {armorRules.physicalResistance}
+                  </span>
+                )}
+                {armorRules.vulnerable && (
+                  <span className="text-[10px] px-1.5 py-0.2 bg-rose-950 text-rose-300 rounded border border-rose-900 font-bold">
+                    Corrida vedada
+                  </span>
+                )}
               </div>
             </div>
           </div>

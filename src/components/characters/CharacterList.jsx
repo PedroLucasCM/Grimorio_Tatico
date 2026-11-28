@@ -6,7 +6,7 @@ import CharacterViewModal from './CharacterViewModal.jsx';
 
 export default function CharacterList() {
   const {
-    characters,
+    visibleCharacters,
     categoryFilter,
     setCategoryFilter,
     searchQuery,
@@ -16,12 +16,12 @@ export default function CharacterList() {
   } = useCharacters();
   const importInputRef = useRef(null);
 
-  const countAll = characters.length;
-  const countPjs = characters.filter(c => c.type === 'Jogador').length;
-  const countNpcs = characters.filter(c => c.type === 'NPC').length;
-  const countMonsters = characters.filter(c => c.type === 'Monstro').length;
+  const countAll = visibleCharacters.length;
+  const countPjs = visibleCharacters.filter(c => c.type === 'Jogador').length;
+  const countNpcs = visibleCharacters.filter(c => c.type === 'NPC').length;
+  const countMonsters = visibleCharacters.filter(c => c.type === 'Monstro').length;
 
-  const filteredCharacters = characters.filter(c => {
+  const filteredCharacters = visibleCharacters.filter(c => {
     const matchesCategory = categoryFilter === 'ALL' || c.type === categoryFilter;
     const matchesSearch = c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       (c.characterClass && c.characterClass.toLowerCase().includes(searchQuery.toLowerCase()));

@@ -1,0 +1,516 @@
+-- Initial Grimorio Tatico schema for Supabase.
+-- Run once in the Supabase SQL Editor before connecting the app.
+
+create table public.profiles (
+  id uuid primary key references auth.users (id) on delete cascade,
+  display_name text not null check (char_length(btrim(display_name)) between 1 and 60),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table public.campaigns (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (char_length(btrim(name)) between 1 and 100),
+  created_by uuid not null references public.profiles (id) on delete restrict,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table public.campaign_members (
+  campaign_id uuid not null references public.campaigns (id) on delete cascade,
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  member_role text not null check (member_role in ('master', 'player')),
+  joined_at timestamptz not null default now(),
+  primary key (campaign_id, user_id)
+);
+
+create table public.campaign_invites (
+  id uuid primary key default gen_random_uuid(),
+  campaign_id uuid not null references public.campaigns (id) on delete cascade,
+  invite_code uuid not null unique default gen_random_uuid(),
+  created_by uuid not null default auth.uid() references public.profiles (id) on delete restrict,
+  expires_at timestamptz,
+  max_uses integer check (max_uses is null or max_uses > 0),
+  uses_count integer not null default 0 check (uses_count >= 0),
+  created_at timestamptz not null default now()
+);
+
+create table public.characters (
+  id text primary key,
+  campaign_id uuid not null references public.campaigns (id) on delete cascade,
+  owner_user_id uuid references public.profiles (id) on delete set null,
+  name text not null check (char_length(btrim(name)) between 1 and 120),
+  character_type text not null default 'Jogador',
+  sheet_data jsonb not null default '{}'::jsonb
+    check (jsonb_typeof(sheet_data) = 'object'),
+  created_by uuid not null default auth.uid() references public.profiles (id) on delete restrict,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index characters_campaign_owner_idx
+  on public.characters (campaign_id, owner_user_id);
+
+create table public.combat_sessions (
+  id uuid primary key default gen_random_uuid(),
+  campaign_id uuid not null references public.campaigns (id) on delete cascade,
+  status text not null default 'active' check (status in ('active', 'ended')),
+  round integer not null default 1 check (round > 0),
+  turn_index integer not null default 0 check (turn_index >= 0),
+  revision bigint not null default 0 check (revision >= 0),
+  created_by uuid not null default auth.uid() references public.profiles (id) on delete restrict,
+  updated_by uuid not null default auth.uid() references public.profiles (id) on delete restrict,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (id, campaign_id)
+);
+
+create unique index combat_sessions_one_active_per_campaign_idx
+  on public.combat_sessions (campaign_id)
+  where status = 'active';
+
+create table public.combatants (
+  id text primary key,
+  campaign_id uuid not null,
+  combat_id uuid not null,
+  character_id text references public.characters (id) on delete set null,
+  owner_user_id uuid references public.profiles (id) on delete set null,
+  name text not null,
+  character_type text not null,
+  initiative integer not null,
+  conditions jsonb not null default '[]'::jsonb
+    check (jsonb_typeof(conditions) = 'array'),
+  created_at timestamptz not null default now(),
+  unique (id, campaign_id),
+  foreign key (combat_id, campaign_id)
+    references public.combat_sessions (id, campaign_id) on delete cascade
+);
+
+create index combatants_combat_order_idx
+  on public.combatants (combat_id, initiative desc, name);
+
+create table public.combatant_private_state (
+  combatant_id text primary key,
+  campaign_id uuid not null,
+  state jsonb not null check (jsonb_typeof(state) = 'object'),
+  updated_at timestamptz not null default now(),
+  foreign key (combatant_id, campaign_id)
+    references public.combatants (id, campaign_id) on delete cascade
+);
+
+create or replace function public.set_updated_at()
+returns trigger
+language plpgsql
+set search_path = public, pg_temp
+as $$
+begin
+  new.updated_at := now();
+  return new;
+end;
+$$;
+
+create trigger profiles_set_updated_at
+before update on public.profiles
+for each row execute function public.set_updated_at();
+
+create trigger campaigns_set_updated_at
+before update on public.campaigns
+for each row execute function public.set_updated_at();
+
+create trigger characters_set_updated_at
+before update on public.characters
+for each row execute function public.set_updated_at();
+
+create trigger combat_sessions_set_updated_at
+before update on public.combat_sessions
+for each row execute function public.set_updated_at();
+
+create trigger combatant_private_state_set_updated_at
+before update on public.combatant_private_state
+for each row execute function public.set_updated_at();
+
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  requested_name text;
+begin
+  requested_name := left(nullif(btrim(new.raw_user_meta_data ->> 'display_name'), ''), 60);
+  insert into public.profiles (id, display_name)
+  values (
+    new.id,
+    coalesce(requested_name, left(nullif(split_part(coalesce(new.email, ''), '@', 1), ''), 60), 'Jogador')
+  );
+  return new;
+end;
+$$;
+
+create trigger on_auth_user_created
+after insert on auth.users
+for each row execute function public.handle_new_user();
+
+insert into public.profiles (id, display_name)
+select
+  users.id,
+  coalesce(
+    left(nullif(btrim(users.raw_user_meta_data ->> 'display_name'), ''), 60),
+    left(nullif(split_part(coalesce(users.email, ''), '@', 1), ''), 60),
+    'Jogador'
+  )
+from auth.users as users
+on conflict (id) do nothing;
+
+create or replace function public.handle_new_campaign()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+  insert into public.campaign_members (campaign_id, user_id, member_role)
+  values (new.id, new.created_by, 'master');
+  return new;
+end;
+$$;
+
+create trigger on_campaign_created
+after insert on public.campaigns
+for each row execute function public.handle_new_campaign();
+
+create or replace function public.is_campaign_member(
+  target_campaign_id uuid,
+  target_user_id uuid default auth.uid()
+)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select case
+    when target_user_id = auth.uid() then exists (
+      select 1
+      from public.campaign_members as members
+      where members.campaign_id = target_campaign_id
+        and members.user_id = auth.uid()
+    )
+    when exists (
+      select 1
+      from public.campaign_members as masters
+      where masters.campaign_id = target_campaign_id
+        and masters.user_id = auth.uid()
+        and masters.member_role = 'master'
+    ) then exists (
+      select 1
+      from public.campaign_members as members
+      where members.campaign_id = target_campaign_id
+        and members.user_id = target_user_id
+    )
+    else false
+  end;
+$$;
+
+create or replace function public.is_campaign_master(target_campaign_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select exists (
+    select 1
+    from public.campaign_members as members
+    where members.campaign_id = target_campaign_id
+      and members.user_id = auth.uid()
+      and members.member_role = 'master'
+  );
+$$;
+
+create or replace function public.shares_campaign_with(target_user_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select exists (
+    select 1
+    from public.campaign_members as current_member
+    join public.campaign_members as other_member
+      on other_member.campaign_id = current_member.campaign_id
+    where current_member.user_id = auth.uid()
+      and other_member.user_id = target_user_id
+  );
+$$;
+
+create or replace function public.is_combatant_owner(
+  target_combatant_id text,
+  target_campaign_id uuid
+)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select exists (
+    select 1
+    from public.combatants as combatants
+    where combatants.id = target_combatant_id
+      and combatants.campaign_id = target_campaign_id
+      and combatants.owner_user_id = auth.uid()
+  );
+$$;
+
+create or replace function public.join_campaign(target_invite_code uuid)
+returns uuid
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  invite public.campaign_invites%rowtype;
+begin
+  if auth.uid() is null then
+    raise exception 'Authentication is required to join a campaign.';
+  end if;
+
+  select *
+    into invite
+    from public.campaign_invites
+   where invite_code = target_invite_code
+     and (expires_at is null or expires_at > now())
+     and (max_uses is null or uses_count < max_uses)
+   for update;
+
+  if not found then
+    raise exception 'The campaign invite is invalid or expired.';
+  end if;
+
+  if exists (
+    select 1
+    from public.campaign_members
+    where campaign_id = invite.campaign_id
+      and user_id = auth.uid()
+  ) then
+    return invite.campaign_id;
+  end if;
+
+  insert into public.campaign_members (campaign_id, user_id, member_role)
+  values (invite.campaign_id, auth.uid(), 'player');
+
+  update public.campaign_invites
+     set uses_count = uses_count + 1
+   where id = invite.id;
+
+  return invite.campaign_id;
+end;
+$$;
+
+alter table public.profiles enable row level security;
+alter table public.campaigns enable row level security;
+alter table public.campaign_members enable row level security;
+alter table public.campaign_invites enable row level security;
+alter table public.characters enable row level security;
+alter table public.combat_sessions enable row level security;
+alter table public.combatants enable row level security;
+alter table public.combatant_private_state enable row level security;
+
+create policy "Profiles are visible to self and campaign peers"
+  on public.profiles for select to authenticated
+  using (id = auth.uid() or public.shares_campaign_with(id));
+
+create policy "Users update their own profile"
+  on public.profiles for update to authenticated
+  using (id = auth.uid())
+  with check (id = auth.uid());
+
+create policy "Campaign members read their campaigns"
+  on public.campaigns for select to authenticated
+  using (created_by = auth.uid() or public.is_campaign_member(id));
+
+create policy "Authenticated users create campaigns"
+  on public.campaigns for insert to authenticated
+  with check (created_by = auth.uid());
+
+create policy "Masters update campaigns"
+  on public.campaigns for update to authenticated
+  using (public.is_campaign_master(id))
+  with check (public.is_campaign_master(id));
+
+create policy "Masters delete campaigns"
+  on public.campaigns for delete to authenticated
+  using (public.is_campaign_master(id));
+
+create policy "Campaign members read campaign membership"
+  on public.campaign_members for select to authenticated
+  using (public.is_campaign_member(campaign_id));
+
+create policy "Masters manage campaign members"
+  on public.campaign_members for all to authenticated
+  using (public.is_campaign_master(campaign_id))
+  with check (public.is_campaign_master(campaign_id));
+
+create policy "Masters read campaign invites"
+  on public.campaign_invites for select to authenticated
+  using (public.is_campaign_master(campaign_id));
+
+create policy "Masters create campaign invites"
+  on public.campaign_invites for insert to authenticated
+  with check (
+    created_by = auth.uid()
+    and public.is_campaign_master(campaign_id)
+  );
+
+create policy "Masters update campaign invites"
+  on public.campaign_invites for update to authenticated
+  using (public.is_campaign_master(campaign_id))
+  with check (public.is_campaign_master(campaign_id));
+
+create policy "Masters delete campaign invites"
+  on public.campaign_invites for delete to authenticated
+  using (public.is_campaign_master(campaign_id));
+
+create policy "Masters and owners read characters"
+  on public.characters for select to authenticated
+  using (
+    public.is_campaign_master(campaign_id)
+    or (owner_user_id = auth.uid() and public.is_campaign_member(campaign_id))
+  );
+
+create policy "Masters assign characters and players create their own"
+  on public.characters for insert to authenticated
+  with check (
+    public.is_campaign_member(campaign_id)
+    and (owner_user_id is null or public.is_campaign_member(campaign_id, owner_user_id))
+    and (
+      public.is_campaign_master(campaign_id)
+      or (owner_user_id = auth.uid() and created_by = auth.uid())
+    )
+  );
+
+create policy "Masters and owners update characters"
+  on public.characters for update to authenticated
+  using (
+    public.is_campaign_master(campaign_id)
+    or (owner_user_id = auth.uid() and public.is_campaign_member(campaign_id))
+  )
+  with check (
+    public.is_campaign_member(campaign_id)
+    and (owner_user_id is null or public.is_campaign_member(campaign_id, owner_user_id))
+    and (
+      public.is_campaign_master(campaign_id)
+      or (owner_user_id = auth.uid() and created_by = auth.uid())
+    )
+  );
+
+create policy "Masters and owners delete characters"
+  on public.characters for delete to authenticated
+  using (
+    public.is_campaign_master(campaign_id)
+    or (owner_user_id = auth.uid() and public.is_campaign_member(campaign_id))
+  );
+
+create policy "Campaign members read combat sessions"
+  on public.combat_sessions for select to authenticated
+  using (public.is_campaign_member(campaign_id));
+
+create policy "Masters manage combat sessions"
+  on public.combat_sessions for all to authenticated
+  using (public.is_campaign_master(campaign_id))
+  with check (public.is_campaign_master(campaign_id));
+
+create policy "Campaign members read public combatant fields"
+  on public.combatants for select to authenticated
+  using (public.is_campaign_member(campaign_id));
+
+create policy "Masters manage combatants"
+  on public.combatants for all to authenticated
+  using (public.is_campaign_master(campaign_id))
+  with check (public.is_campaign_master(campaign_id));
+
+create policy "Masters and owners read private combatant state"
+  on public.combatant_private_state for select to authenticated
+  using (
+    public.is_campaign_master(campaign_id)
+    or public.is_combatant_owner(combatant_id, campaign_id)
+  );
+
+create policy "Masters manage private combatant state"
+  on public.combatant_private_state for all to authenticated
+  using (public.is_campaign_master(campaign_id))
+  with check (public.is_campaign_master(campaign_id));
+
+revoke all on table
+  public.profiles,
+  public.campaigns,
+  public.campaign_members,
+  public.campaign_invites,
+  public.characters,
+  public.combat_sessions,
+  public.combatants,
+  public.combatant_private_state
+from anon, authenticated;
+
+grant select on public.profiles to authenticated;
+grant update (display_name) on public.profiles to authenticated;
+grant select, delete on public.campaigns to authenticated;
+grant insert (name, created_by) on public.campaigns to authenticated;
+grant update (name) on public.campaigns to authenticated;
+grant select, insert, update, delete on public.campaign_members to authenticated;
+grant select, delete on public.campaign_invites to authenticated;
+grant insert (campaign_id, expires_at, max_uses) on public.campaign_invites to authenticated;
+grant update (expires_at, max_uses) on public.campaign_invites to authenticated;
+grant select, delete on public.characters to authenticated;
+grant insert (id, campaign_id, owner_user_id, name, character_type, sheet_data)
+  on public.characters to authenticated;
+grant update (owner_user_id, name, character_type, sheet_data)
+  on public.characters to authenticated;
+grant select, delete on public.combat_sessions to authenticated;
+grant insert (campaign_id, status, round, turn_index) on public.combat_sessions to authenticated;
+grant update (status, round, turn_index, revision, updated_by) on public.combat_sessions to authenticated;
+grant select, insert, update, delete on public.combatants to authenticated;
+grant select, insert, update, delete on public.combatant_private_state to authenticated;
+
+revoke all on function public.handle_new_user() from public, anon, authenticated;
+revoke all on function public.handle_new_campaign() from public, anon, authenticated;
+revoke all on function public.set_updated_at() from public, anon, authenticated;
+revoke all on function public.is_campaign_member(uuid, uuid) from public, anon;
+revoke all on function public.is_campaign_master(uuid) from public, anon;
+revoke all on function public.shares_campaign_with(uuid) from public, anon;
+revoke all on function public.is_combatant_owner(text, uuid) from public, anon;
+revoke all on function public.join_campaign(uuid) from public, anon;
+
+grant execute on function public.is_campaign_member(uuid, uuid) to authenticated;
+grant execute on function public.is_campaign_master(uuid) to authenticated;
+grant execute on function public.shares_campaign_with(uuid) to authenticated;
+grant execute on function public.is_combatant_owner(text, uuid) to authenticated;
+grant execute on function public.join_campaign(uuid) to authenticated;
+
+do $$
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    if not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'combat_sessions'
+    ) then
+      execute 'alter publication supabase_realtime add table public.combat_sessions';
+    end if;
+    if not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'combatants'
+    ) then
+      execute 'alter publication supabase_realtime add table public.combatants';
+    end if;
+    if not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'combatant_private_state'
+    ) then
+      execute 'alter publication supabase_realtime add table public.combatant_private_state';
+    end if;
+  end if;
+end;
+$$;

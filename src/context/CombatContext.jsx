@@ -6,7 +6,13 @@ import { useToast } from './ToastContext.jsx';
 import { useFeed } from './FeedContext.jsx';
 import { useDice } from './DiceContext.jsx';
 import { formatTime, rollEcosAttributeTest } from '../utils/diceRoller.js';
-import { ECOS_SKILLS, SKILL_TRAINING_TIERS, buildPermanentPassiveEffects } from '../constants/rules.js';
+import {
+  ECOS_SKILLS,
+  SKILL_TRAINING_TIERS,
+  buildPermanentPassiveEffects,
+  getArmorRules,
+  getArmorAdjustedStats,
+} from '../constants/rules.js';
 import { getCanonicalConditionName, normalizeConditionName } from '../constants/conditions.js';
 import { CONSUMABLE_PRESETS, SPELL_PRESETS } from '../constants/presets.js';
 
@@ -82,6 +88,15 @@ function getActiveEffectValue(combatant, key) {
   return (combatant.activeEffects || []).reduce((total, effect) => total + (effect[key] || 0), 0);
 }
 
+function getPhysicalResistance(combatant) {
+  return getActiveEffectValue(combatant, 'physicalResistance')
+    + getArmorRules(combatant.armor, combatant.attributes).physicalResistance;
+}
+
+function isPhysicalAttribute(attributeKey) {
+  return ['for', 'agi', 'vig'].includes(String(attributeKey || '').toLowerCase());
+}
+
 function applyActiveEffect(combatant, effect) {
   return {
     ...combatant,
@@ -154,6 +169,9 @@ function rollSkillCheck(combatant, skillId, dc = 0) {
   const isTrained = (combatant.trainedSkills || []).includes(skillId);
   const isResistance = ['fortitude', 'reflexos', 'vontade'].includes(skillId);
   let modifier = isTrained ? SKILL_TRAINING_TIERS.treinado.bonus : 0;
+  const armor = getArmorRules(combatant.armor, combatant.attributes);
+  modifier += armor.skillPenalties?.[skillId] || 0;
+  if (armor.overloaded && isPhysicalAttribute(attributeKey)) modifier -= 2;
   if (skillId === 'furtividade') modifier += getActiveEffectValue(combatant, 'stealthBonus');
   if (hasCondition(combatant, 'perturbado')) modifier -= 2;
   if (isResistance && hasCondition(combatant, 'envenenado')) modifier -= 2;
@@ -173,7 +191,7 @@ function rollSkillCheck(combatant, skillId, dc = 0) {
 }
 
 export function CombatProvider({ children }) {
-  const { characters, updateCombatantEffects } = useCharacters();
+  const { characters, visibleCharacters, updateCombatantEffects } = useCharacters();
   const { showToast } = useToast();
   const { addFeedEvent } = useFeed();
   const { addDiceLog } = useDice();
@@ -217,21 +235,23 @@ export function CombatProvider({ children }) {
 
   const selectAllForCombat = useCallback((select) => {
     if (select) {
-      setSelectedForCombat(characters.map(c => c.id));
+      setSelectedForCombat(visibleCharacters.map(c => c.id));
     } else {
       setSelectedForCombat([]);
     }
-  }, [characters]);
+  }, [visibleCharacters]);
 
   const startCombat = useCallback(() => {
-    if (selectedForCombat.length === 0) {
+    const visibleCharacterIds = new Set(visibleCharacters.map((character) => character.id));
+    const selectedCharacterIds = selectedForCombat.filter((id) => visibleCharacterIds.has(id));
+    if (selectedCharacterIds.length === 0) {
       showToast("Selecione pelo menos 1 personagem para o combate!", "error");
       return;
     }
 
     const combatants = [];
 
-    selectedForCombat.forEach(id => {
+    selectedCharacterIds.forEach(id => {
       const template = characters.find(c => c.id === id);
       if (!template) return;
 
@@ -239,6 +259,14 @@ export function CombatProvider({ children }) {
       const totalInit = d20 + (template.initBonus || 0);
       const humanityCurrent = template.humanityCurrent ?? template.humanityMax ?? 100;
       const initialConditions = Array.isArray(template.conditions) ? [...template.conditions] : [];
+      const armorRules = getArmorRules(template.armor, template.attributes);
+      const armorStats = getArmorAdjustedStats(template);
+      if (armorRules.overloaded && !initialConditions.some((condition) => normalizeCondition(condition) === 'sobrecarregado')) {
+        initialConditions.push('Sobrecarregado');
+      }
+      if (armorRules.vulnerable && !initialConditions.some((condition) => normalizeCondition(condition) === 'vulneravel')) {
+        initialConditions.push('Vulnerável');
+      }
       if (humanityCurrent === 0 && !hasCondition({ conditions: initialConditions }, 'enlouquecido')) {
         initialConditions.push('Enlouquecido');
       }
@@ -267,14 +295,16 @@ export function CombatProvider({ children }) {
         god: template.god || 'nenhum',
         hpMax: template.hpMax,
         hpCurrent: template.hpMax,
-        defense: template.defense ?? 10,
+        defense: armorStats.defense,
         initBonus: template.initBonus,
         resourceMax: template.resourceMax ?? 4,
         resourceCurrent: template.resourceMax ?? 4,
         humanityMax: template.humanityMax ?? 100,
         humanityCurrent,
-        movement: template.movement ?? 6,
+        movement: armorStats.movement,
         armor: template.armor ?? 'none',
+        armorRulesVersion: 2,
+        armorCondition: armorRules.overloaded ? 'Sobrecarregado' : (armorRules.vulnerable ? 'Vulnerável' : null),
         attributes: template.attributes,
         trainedSkills: Array.isArray(template.trainedSkills) ? [...template.trainedSkills] : [],
         rolledInit: totalInit,
@@ -324,7 +354,7 @@ export function CombatProvider({ children }) {
       badge: 'Início',
       badgeColor: 'bg-red-950 text-red-400 border-red-800'
     });
-  }, [selectedForCombat, characters, showToast, addFeedEvent]);
+  }, [selectedForCombat, visibleCharacters, characters, showToast, addFeedEvent]);
 
   const endCombat = useCallback(() => {
     if (window.confirm("Encerrar o combate atual? O estado do combate será apagado.")) {
@@ -540,7 +570,7 @@ export function CombatProvider({ children }) {
     if (!target || hasCondition(target, 'morto')) return;
 
     const physicalResistance = damageType === 'physical'
-      ? getActiveEffectValue(target, 'physicalResistance')
+      ? getPhysicalResistance(target)
       : 0;
     const damageAfterResistance = delta < 0 ? Math.max(0, -delta - physicalResistance) : 0;
     const temporaryHp = target.temporaryHp || 0;
@@ -676,7 +706,7 @@ export function CombatProvider({ children }) {
         ? { ...item, resourceCurrent: newRes, conditions: updated.conditions }
         : item),
     }));
-  }, [combat.combatants, addFeedEvent]);
+  }, [combat.combatants, addFeedEvent, showToast]);
 
   const setResourceDirect = useCallback((instanceId, value) => {
     const val = parseInt(value);
@@ -729,7 +759,9 @@ export function CombatProvider({ children }) {
   }, [addDiceLog, addFeedEvent]);
 
   const recordAttributeCheck = useCallback((combatant, attributeKey, dc, title) => {
-    const modifier = hasCondition(combatant, 'perturbado') ? -2 : 0;
+    const armor = getArmorRules(combatant.armor, combatant.attributes);
+    const modifier = (hasCondition(combatant, 'perturbado') ? -2 : 0)
+      - (armor.overloaded && isPhysicalAttribute(attributeKey) ? 2 : 0);
     const isExhausted = hasCondition(combatant, 'exausto')
       || (combatant.resourceCurrent === 0 && (combatant.resourceMax ?? 0) > 0);
     const result = rollEcosAttributeTest(combatant.attributes?.[attributeKey] ?? 1, modifier, isExhausted);
@@ -881,6 +913,10 @@ export function CombatProvider({ children }) {
   const toggleCondition = useCallback((instanceId, condName) => {
     const target = combat.combatants.find((item) => item.instanceId === instanceId);
     if (!target) return;
+    if (target.armorCondition && normalizeCondition(target.armorCondition) === normalizeCondition(condName)) {
+      showToast(`${target.armorCondition} é causada pela armadura e não pode ser removida enquanto ela estiver equipada.`, 'error');
+      return;
+    }
     const wasPresent = hasCondition(target, normalizeCondition(condName));
     const updated = wasPresent ? removeCondition(target, condName) : addCondition(target, condName);
 
@@ -902,7 +938,7 @@ export function CombatProvider({ children }) {
       badgeColor: 'bg-zinc-800 text-zinc-300 border-zinc-700',
       detail: `${!wasPresent ? 'Recebeu' : 'Removeu'} a condição **${condName}**${!wasPresent && updated.conditionDurations?.[normalizeCondition(condName)] ? ` por ${updated.conditionDurations[normalizeCondition(condName)]} rodada(s)` : ''}.`
     });
-  }, [combat.combatants, addFeedEvent]);
+  }, [combat.combatants, addFeedEvent, showToast]);
 
   const applyCondition = useCallback((instanceId, condName) => {
     const target = combat.combatants.find((item) => item.instanceId === instanceId);
@@ -1049,6 +1085,7 @@ export function CombatProvider({ children }) {
 
     if (target && activeDefense !== 'none') {
       const hasReaction = (target.reactionsRemaining ?? 1) > 0;
+      const targetArmorRules = getArmorRules(target.armor, target.attributes);
       const canCounterattack = type === 'weapon'
         && target.instanceId !== actor.instanceId
         && !isRangedAttack(weapon)
@@ -1058,6 +1095,12 @@ export function CombatProvider({ children }) {
       if (isIncapacitated(target) || target.hpCurrent <= 0 || isUnprepared(target) || !hasReaction) {
         activeDefense = 'none';
         showToast(`${target.name} não pode usar uma reação defensiva agora.`, 'error');
+      } else if (!targetArmorRules.canReact) {
+        activeDefense = 'none';
+        showToast(`${target.name} está Vulnerável pela armadura e não pode usar Reações Defensivas.`, 'error');
+      } else if (activeDefense === 'esquiva' && !targetArmorRules.canDodge) {
+        activeDefense = 'none';
+        showToast(`${target.name} não pode Esquivar usando Armadura Pesada.`, 'error');
       } else if (activeDefense === 'counterattack' && !canCounterattack) {
         activeDefense = 'none';
         showToast(`${target.name} precisa estar treinado em Luta e ter uma arma corpo a corpo para contra-atacar.`, 'error');
@@ -1098,6 +1141,9 @@ export function CombatProvider({ children }) {
       else if (rawCounterAttr.includes('VIG') || rawCounterAttr.includes('CON')) counterAttrKey = 'vig';
 
       let counterHitBonus = counterWeapon.hitBonus || 0;
+      if (getArmorRules(target.armor, target.attributes).overloaded && isPhysicalAttribute(counterAttrKey)) {
+        counterHitBonus -= 2;
+      }
       if (hasCondition(target, 'perturbado')) counterHitBonus -= 2;
       if (hasCondition(target, 'cego')) counterHitBonus -= 4;
       counterHitBonus -= getActiveEffectValue(target, 'attackPenalty');
@@ -1129,10 +1175,10 @@ export function CombatProvider({ children }) {
         + getActiveEffectValue(target, 'meleeDamageBonus'));
       const counterDamageAfterResistance = Math.max(
         0,
-        counterDamage - getActiveEffectValue(actor, 'physicalResistance')
+        counterDamage - getPhysicalResistance(actor)
       );
       const counterResultText = counterHits
-        ? `Acertou ${actor.name} (${counterRoll.total} vs Defesa ${counterDefense}) e causou ${counterDamageAfterResistance} de dano${counterDamageAfterResistance !== counterDamage ? ` após Resistência física (${getActiveEffectValue(actor, 'physicalResistance')})` : ''}.`
+        ? `Acertou ${actor.name} (${counterRoll.total} vs Defesa ${counterDefense}) e causou ${counterDamageAfterResistance} de dano${counterDamageAfterResistance !== counterDamage ? ` após Resistência física (${getPhysicalResistance(actor)})` : ''}.`
         : `Errou ${actor.name} (${counterRoll.total} vs Defesa ${counterDefense}).`;
 
       addDiceLog({
@@ -1187,6 +1233,9 @@ export function CombatProvider({ children }) {
       let hitBonus = (weapon.hitBonus || 0)
         - (hasCondition(actor, 'perturbado') ? 2 : 0)
         - getActiveEffectValue(actor, 'attackPenalty');
+      if (getArmorRules(actor.armor, actor.attributes).overloaded && isPhysicalAttribute(attrKey)) {
+        hitBonus -= 2;
+      }
 
       // Penalidades e Efeitos de Condições
       if (hasCondition(actor, 'cego')) {
@@ -1243,7 +1292,7 @@ export function CombatProvider({ children }) {
           : (target.defense ?? 10) + getActiveEffectValue(target, 'defenseBonus');
         if (hasCondition(target, 'atordoado')) targetDef -= 5;
         if (activeDefense === 'esquiva') {
-          const reflexBonus = (target.trainedSkills || []).includes('reflexos') ? 5 : 2;
+          const reflexBonus = Math.min((target.trainedSkills || []).includes('reflexos') ? 5 : 2, 5);
           targetDef += reflexBonus;
           hitResultText += ` [Defesa Ativa: Esquiva +${reflexBonus}]`;
         }
@@ -1280,7 +1329,7 @@ export function CombatProvider({ children }) {
         + (baseDmg && !wildShape ? `+ ${baseDmg}` : '')
         + (classDmgBonus && !wildShape ? ` + ${classDmgBonus} (Combatente)` : '')
         + (effectDamageBonus ? ` ${effectDamageBonus > 0 ? '+' : ''}${effectDamageBonus} (efeitos)` : '');
-      const physicalResistance = target && isHit ? getActiveEffectValue(target, 'physicalResistance') : 0;
+      const physicalResistance = target && isHit ? getPhysicalResistance(target) : 0;
       const damageAfterResistance = Math.max(0, totalDamage - physicalResistance);
       const damageRollDisplay = `[${damageRolls.join(', ')}]${rollResult.isCritSuccess ? ' (crítico: dano máximo)' : ''}${wildShape ? ' (Forma Selvagem: 2d12)' : ''}`;
       const damageCalculation = target && !isHit
@@ -1380,7 +1429,7 @@ export function CombatProvider({ children }) {
         const targetStrength = target.attributes?.for ?? 1;
         const save = rollEcosAttributeTest(
           targetStrength,
-          0,
+          getArmorRules(target.armor, target.attributes).overloaded ? -2 : 0,
           hasCondition(target, 'exausto')
         );
         const saveSucceeded = !save.isCritFail && (save.isCritSuccess || save.total >= saveDc);
@@ -1562,17 +1611,21 @@ export function CombatProvider({ children }) {
           : combat.combatants.filter(c => c.instanceId !== actor.instanceId);
 
         if (targetsList.length === 0) targetsList = combat.combatants;
+        const areaDamageResults = [];
 
         targetsList.forEach(t => {
           if (isHeal) {
             alterHp(t.instanceId, totalEffect);
           } else {
+            const targetResistance = spell.damageType === 'physical' ? getPhysicalResistance(t) : 0;
+            areaDamageResults.push(`${t.name}: ${Math.max(0, totalEffect - targetResistance)}${targetResistance ? ` (RD ${targetResistance})` : ''}`);
             alterHp(t.instanceId, -totalEffect, spell.damageType === 'physical' ? 'physical' : 'untyped');
             if (spell.condition) applyCondition(t.instanceId, spell.condition);
           }
         });
 
-        const logText = `🔮 **${actor.name}** conjurou a magia em área *${spell.name}*${useForceMagic ? ' [Forçar Magia: +1 Dado]' : ''}!\n✨ **Efeito:** [${spellRolls.join(', ')}] ${baseValue ? '+ ' + baseValue : ''} = **${totalEffect}** ${isHeal ? 'PV restaurados a todos os aliados' : 'de dano em área'}!\n🔮 **Custo:** -${cost} Magia`;
+        const targetDamageDetail = areaDamageResults.length ? `\nDano após resistências: ${areaDamageResults.join('; ')}.` : '';
+        const logText = `🔮 **${actor.name}** conjurou a magia em área *${spell.name}*${useForceMagic ? ' [Forçar Magia: +1 Dado]' : ''}!\n✨ **Efeito:** [${spellRolls.join(', ')}] ${baseValue ? '+ ' + baseValue : ''} = **${totalEffect}** ${isHeal ? 'PV restaurados a todos os aliados' : 'de dano em área'}!${targetDamageDetail}\n🔮 **Custo:** -${cost} Magia`;
         addDiceLog({ time: currentTime, sides: 20, count: 1, mod: 0, rolls: [totalEffect], total: totalEffect, customText: logText });
         showToast(`✨ ${actor.name} conjurou ${spell.name} em área!`);
         addFeedEvent({
@@ -1580,7 +1633,7 @@ export function CombatProvider({ children }) {
           title: `${actor.name} conjurou ${spell.name} em área`,
           badge: isHeal ? `+${totalEffect} PV` : `${totalEffect} Dano`,
           badgeColor: isHeal ? 'bg-emerald-950 text-emerald-400 border-emerald-800' : 'bg-purple-950 text-purple-400 border-purple-800',
-          detail: `Alvos: **${targetsList.length} combatentes**\nEfeito: **${totalEffect}** ${isHeal ? 'PV restaurados' : 'de dano'}\nCusto: -${cost} Magia`,
+          detail: `Alvos: **${targetsList.length} combatentes**\nEfeito: **${totalEffect}** ${isHeal ? 'PV restaurados' : 'de dano'}${targetDamageDetail}\nCusto: -${cost} Magia`,
           reference: {
             name: spell.name,
             kind: spell.isCombatAbility ? 'ability' : 'spell',
@@ -1671,7 +1724,7 @@ export function CombatProvider({ children }) {
             : (target.defense ?? 10) + getActiveEffectValue(target, 'defenseBonus');
           if (hasCondition(target, 'atordoado')) targetDef -= 5;
           if (activeDefense === 'esquiva') {
-            const reflexBonus = (target.trainedSkills || []).includes('reflexos') ? 5 : 2;
+            const reflexBonus = Math.min((target.trainedSkills || []).includes('reflexos') ? 5 : 2, 5);
             targetDef += reflexBonus;
             hitResultText += ` [Esquiva +${reflexBonus}]`;
           }
@@ -1692,17 +1745,22 @@ export function CombatProvider({ children }) {
           hitResultText += ` [Bloqueio reduziu dano em -${blockReduction}]`;
         }
 
+        const physicalResistance = target && isHit && spell.damageType === 'physical'
+          ? getPhysicalResistance(target)
+          : 0;
+        const damageAfterResistance = Math.max(0, totalEffect - physicalResistance);
         const criticalDamageLabel = rollResult.isCritSuccess ? ' (Dano máximo crítico)' : '';
-        const logText = `🔮 **${actor.name}** conjurou *${spell.name}* contra **${target ? target.name : 'sem alvo'}** (INT: ${intVal}${useExtraEffort ? ' + Esforço Extra' : ''}${useForceMagic ? ' + Forçar Magia' : ''}).\n🎯 **Acerto Mágico:** ${rollResult.formulaText}${hitResultText}\n${isHit ? '💥 **Efeito:** ' + totalEffect + ' de Dano' + criticalDamageLabel : '🛡️ Magia evadida pela Defesa'}\n🔮 **Custo:** -${cost} PF`;
+        const resistanceDetail = physicalResistance ? ` - ${physicalResistance} RD física` : '';
+        const logText = `🔮 **${actor.name}** conjurou *${spell.name}* contra **${target ? target.name : 'sem alvo'}** (INT: ${intVal}${useExtraEffort ? ' + Esforço Extra' : ''}${useForceMagic ? ' + Forçar Magia' : ''}).\n🎯 **Acerto Mágico:** ${rollResult.formulaText}${hitResultText}\n${isHit ? '💥 **Efeito:** ' + damageAfterResistance + resistanceDetail + ' de Dano' + criticalDamageLabel : '🛡️ Magia evadida pela Defesa'}\n🔮 **Custo:** -${cost} PF`;
         addDiceLog({ time: currentTime, sides: 20, count: rollResult.diceCount, mod: hitBonus, rolls: rollResult.rolls, total: hitTotal, customText: logText });
         addFeedEvent({
           type: 'spell',
           title: `🔮 ${actor.name} conjurou ${spell.name}`,
-          badge: isHit ? (rollResult.isCritSuccess ? 'Crítico! Dano Máximo' : `${totalEffect} Dano`) : 'Errou',
+          badge: isHit ? (rollResult.isCritSuccess ? 'Crítico! Dano Máximo' : `${damageAfterResistance} Dano`) : 'Errou',
           badgeColor: rollResult.isCritSuccess
             ? 'bg-amber-950 text-amber-300 border-amber-600'
             : (isHit ? 'bg-purple-950 text-purple-400 border-purple-800' : 'bg-red-950 text-red-400 border-red-800'),
-          detail: `Acerto (INT: ${intVal}): ${rollResult.formulaText}\n${isHit ? 'Dano: **' + totalEffect + '**' + criticalDamageLabel : 'Ataque bloqueado pela Defesa'}\nCusto: -${cost} PF`,
+          detail: `Acerto (INT: ${intVal}): ${rollResult.formulaText}\n${isHit ? 'Dano: **' + damageAfterResistance + '**' + resistanceDetail + criticalDamageLabel : 'Ataque bloqueado pela Defesa'}\nCusto: -${cost} PF`,
           reference: {
             name: spell.name,
             kind: spell.isCombatAbility ? 'ability' : 'spell',
@@ -1714,8 +1772,8 @@ export function CombatProvider({ children }) {
           alterHp(target.instanceId, -totalEffect, spell.damageType === 'physical' ? 'physical' : 'untyped');
           if (spell.condition) applyCondition(target.instanceId, spell.condition);
           showToast(rollResult.isCritSuccess
-            ? `💥 CRÍTICO! ${actor.name} causou o dano máximo de ${totalEffect} com ${spell.name}!`
-            : `🔮 ${actor.name} atingiu ${target.name} com ${spell.name} causando ${totalEffect} de dano!`
+            ? `💥 CRÍTICO! ${actor.name} causou ${damageAfterResistance} de dano com ${spell.name}!`
+            : `🔮 ${actor.name} atingiu ${target.name} com ${spell.name} causando ${damageAfterResistance} de dano!`
           );
         } else if (target && !isHit) {
           showToast(`🛡️ ${actor.name} errou ${spell.name} em ${target.name}!`, "error");
@@ -2023,7 +2081,9 @@ export function CombatProvider({ children }) {
     const attrVal = c.attributes?.[attrKey] ?? 1;
     const isExhausted = hasCondition(c, 'exausto') || (c.resourceCurrent === 0 && (c.resourceMax ?? 0) > 0);
 
+    const armorPenalty = getArmorRules(c.armor, c.attributes).overloaded && isPhysicalAttribute(attrKey) ? -2 : 0;
     const conditionBonus = (hasCondition(c, 'perturbado') ? -2 : 0)
+      + armorPenalty
       - (/ataque|atacar|golpe|disparo/i.test(actionText) ? getActiveEffectValue(c, 'attackPenalty') : 0);
     const rollResult = rollEcosAttributeTest(attrVal, hitBonus + conditionBonus, isExhausted);
     const hitTotal = rollResult.total;

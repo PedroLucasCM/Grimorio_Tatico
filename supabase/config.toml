@@ -1,0 +1,4 @@
+project_id = "grimorio-tatico"
+
+[functions.manage-campaign-member]
+verify_jwt = true

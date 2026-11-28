@@ -13,7 +13,7 @@ export function getInitialCharacters() {
       characterClass: 'Combatente',
       lineage: 'Guerreiro',
       god: 'bahamut',
-      armor: 'medium', // Cota de Malha (+10 CA)
+      armor: 'medium', // Armadura Média (+10 DEF)
       description: 'Guerreiro humano destemido, devoto de Bahamut, leal aos seus companheiros.',
       hpMax: 22, // 20 + VIG (2)
       hpCurrent: 22,
@@ -48,7 +48,7 @@ export function getInitialCharacters() {
       characterClass: 'Especialista',
       lineage: 'Espadachim',
       god: 'leviathan',
-      armor: 'light', // Armadura Leve (+5 CA)
+      armor: 'light', // Armadura Leve (+5 DEF)
       description: 'Duelista felina ágil de reflexos apurados e domínio da rapieira.',
       hpMax: 17, // 16 + VIG (1)
       hpCurrent: 17,
@@ -83,7 +83,7 @@ export function getInitialCharacters() {
       characterClass: 'Místico',
       lineage: 'Feiticeiro',
       god: 'ramuh',
-      armor: 'none', // Sem Armadura (+0 CA)
+      armor: 'none', // Sem Armadura (+0 DEF)
       description: 'Sábio místico artificial com glifos rúnicos e domínio das artes elementais.',
       hpMax: 13, // 12 + VIG (1)
       hpCurrent: 13,

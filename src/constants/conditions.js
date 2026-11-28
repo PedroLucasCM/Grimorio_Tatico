@@ -15,6 +15,7 @@ export const ALL_CONDITIONS = [
   { name: "Queimando", color: "bg-orange-950 text-orange-400 border-orange-800" },
   { name: "Sangramento", color: "bg-red-950 text-red-400 border-red-800" },
   { name: "Silêncio", color: "bg-indigo-950 text-indigo-400 border-indigo-800" },
+  { name: "Sobrecarregado", color: "bg-orange-950 text-orange-300 border-orange-800" },
   { name: "Tontura", color: "bg-yellow-950 text-yellow-400 border-yellow-800" },
   { name: "Veneno", color: "bg-emerald-950 text-emerald-400 border-emerald-800" },
   { name: "Vulnerável", color: "bg-rose-950 text-rose-300 border-rose-800" },

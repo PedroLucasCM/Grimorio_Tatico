@@ -746,27 +746,72 @@ export const ECOS_ARMORS = [
     id: "none",
     name: "Sem Armadura (+0 DEF)",
     bonusCa: 0,
-    description: "Defesa base corporal natural (5 + Agilidade).",
+    description: "Sem traje corporal equipado.",
   },
   {
     id: "light",
     name: "Armadura Leve (+5 DEF)",
     bonusCa: 5,
-    description: "Túnicas reforçadas ou couro leve. Não impõe limitações de Agilidade nem penalidades.",
+    requirementMode: "all",
+    strengthRequirement: 0,
+    vigorRequirement: 0,
+    agilityDefenseCap: null,
+    movementPenalty: 0,
+    skillPenalties: {},
+    description: "Túnicas reforçadas, couro leve ou vestes místicas. Requer FOR 0 e VIG 0; soma toda a AGI à Defesa, sem penalidade de movimento, Furtividade ou Acrobacia, e permite todas as Reações Defensivas.",
   },
   {
     id: "medium",
     name: "Armadura Média (+10 DEF)",
     bonusCa: 10,
-    description: "Gibões de couro batido, cotas de malha parciais ou peitorais de liga metálica. Limita o bônus máximo de Agilidade aplicado à Defesa; o livro não especifica o valor desse limite.",
+    requirementMode: "any",
+    strengthRequirement: 1,
+    vigorRequirement: 2,
+    agilityDefenseCap: 2,
+    movementPenalty: 1.5,
+    skillPenalties: { furtividade: -2, acrobacia: -2 },
+    description: "Gibões de couro batido, cotas de malha parciais ou peitorais de liga metálica. Requer FOR 1 ou VIG 2; limita a AGI na Defesa a +2, reduz o Deslocamento em 1,5 m, impõe -2 em Furtividade e Acrobacia, e limita o bônus de Reflexos ao Esquivar a +5. Sem requisito: Deslocamento -3 m e condição Sobrecarregado (-2 em rolagens físicas).",
   },
   {
     id: "heavy",
     name: "Armadura Pesada (+15 DEF)",
     bonusCa: 15,
-    description: "Placas completas de metal. Proteção máxima, exige Força e penaliza Furtividade/Acrobacia.",
+    requirementMode: "all",
+    strengthRequirement: 2,
+    vigorRequirement: 2,
+    agilityDefenseCap: 0,
+    movementPenalty: 3,
+    skillPenalties: { furtividade: -5, acrobacia: -5, atletismo: -5 },
+    physicalResistance: 3,
+    canDodge: false,
+    description: "Placas completas de metal ou armaduras industriais. Requer FOR 2 e VIG 2; não soma AGI à Defesa, reduz o Deslocamento em 3 m, impõe -5 em Furtividade, Acrobacia e Atletismo (natação e saltos), proíbe Esquivar e concede RD 3 contra dano físico cortante, de impacto ou perfurante. Sem requisito: Deslocamento pela metade, não pode correr e fica Vulnerável (-2 DEF; sem Reações).",
   },
 ];
+
+export function getArmorRules(armorId = "none", attributes = {}) {
+  const armor = ECOS_ARMORS.find((item) => item.id === armorId) || ECOS_ARMORS[0];
+  const strength = Number(attributes.for ?? attributes.str ?? 0);
+  const vigor = Number(attributes.vig ?? attributes.con ?? 0);
+  const strengthMet = strength >= (armor.strengthRequirement ?? 0);
+  const vigorMet = vigor >= (armor.vigorRequirement ?? 0);
+  const meetsRequirements = armor.requirementMode === "any"
+    ? strengthMet || vigorMet
+    : strengthMet && vigorMet;
+
+  return {
+    ...armor,
+    meetsRequirements,
+    overloaded: armor.id === "medium" && !meetsRequirements,
+    vulnerable: armor.id === "heavy" && !meetsRequirements,
+    movementPenalty: armor.id === "medium" && !meetsRequirements
+      ? 3
+      : (armor.movementPenalty || 0),
+    movementMultiplier: armor.id === "heavy" && !meetsRequirements ? 0.5 : 1,
+    canReact: !(armor.id === "heavy" && !meetsRequirements),
+    canDodge: armor.id !== "heavy",
+    physicalResistance: armor.physicalResistance || 0,
+  };
+}
 
 // -------------------------------------------------------
 // 5. LISTA GERAL DE PERÍCIAS (Capítulo 4 - pág. 29-32)
@@ -1059,27 +1104,73 @@ export function calculateEcosHumanity(characterClass) {
 }
 
 /**
- * Defesa (DEF) - Livro p. 7, 9, 23, 26:
- * Todo personagem possui Defesa base = 5.
- * Soma-se: Armadura + Agilidade + Bônus de Classe (Combatente +2) + Bônus Racial (Argoniano +2, Rakshasa +1) + outros.
+ * Defesa (DEF):
+ * Base 5 + armadura + Agilidade permitida pela categoria + bônus de classe/raça e outros.
  */
-export function calculateEcosDefense(armorBonus = 0, agi = 0, raceId = "", characterClass = "", bonus = 0) {
-  let total = 5 + (parseInt(armorBonus) || 0) + (parseInt(agi) || 0) + (parseInt(bonus) || 0);
+export function calculateEcosDefense(
+  armorBonus = 0,
+  agi = 0,
+  raceId = "",
+  characterClass = "",
+  bonus = 0,
+  armorId = "none",
+  attributes = {}
+) {
+  const armor = getArmorRules(armorId, attributes);
+  const agilityBonus = armor.agilityDefenseCap === null || armor.agilityDefenseCap === undefined
+    ? (parseInt(agi) || 0)
+    : Math.min(parseInt(agi) || 0, armor.agilityDefenseCap);
+  let total = 5 + (parseInt(armorBonus) || 0) + agilityBonus + (parseInt(bonus) || 0);
   if (characterClass === "Combatente") total += 2; // Combatente: +2 permanente na Defesa (p. 9)
   if (raceId === "Argoniano") total += 2; // Couraça Escamosa: +2 na Defesa (p. 23)
   if (raceId === "Rakshasa") total += 1; // Reflexos Predatórios: +1 na Defesa (p. 26)
+  if (armor.vulnerable) total -= 2;
   return Math.max(5, total);
 }
 
 /**
- * Deslocamento - Livro p. 7 & 43:
- * Movimento = 6 metros + Pontos de Agilidade.
+ * Deslocamento:
+ * Base 6 metros + Agilidade e bônus raciais, ajustados pela armadura corporal.
  * Vultrani recebe +2 metros de bônus base (Mobilidade Fluida p. 28).
  */
-export function calculateEcosMovement(agi = 0, raceId = "", bonus = 0) {
+export function calculateEcosMovement(agi = 0, raceId = "", bonus = 0, armorId = "none", attributes = {}) {
   let total = 6 + (parseInt(agi) || 0) + (parseInt(bonus) || 0);
   if (raceId === "Vultrani") total += 2; // Mobilidade Fluida
+  const armor = getArmorRules(armorId, attributes);
+  total = (total - armor.movementPenalty) * armor.movementMultiplier;
   return Math.max(1, total);
+}
+
+export function getArmorAdjustedStats(character) {
+  const attributes = character.attributes || {};
+  const agility = attributes.agi ?? attributes.des ?? 0;
+  const armor = ECOS_ARMORS.find((item) => item.id === character.armor);
+  const armorId = armor?.id || "none";
+  const calculatedDefense = calculateEcosDefense(
+    armor?.bonusCa || 0,
+    agility,
+    character.race,
+    character.characterClass,
+    0,
+    armorId,
+    attributes
+  );
+  const previousDefenseFormula = 5
+    + (armor?.bonusCa || 0)
+    + agility
+    + (character.characterClass === "Combatente" ? 2 : 0)
+    + (character.race === "Argoniano" ? 2 : character.race === "Rakshasa" ? 1 : 0);
+  const calculatedMovement = calculateEcosMovement(agility, character.race, 0, armorId, attributes);
+  const previousMovementFormula = 6 + agility + (character.race === "Vultrani" ? 2 : 0);
+
+  return {
+    defense: character.armorRulesVersion === 2
+      ? (character.defense ?? calculatedDefense)
+      : (character.defense ?? previousDefenseFormula) + calculatedDefense - previousDefenseFormula,
+    movement: character.armorRulesVersion === 2
+      ? (character.movement ?? calculatedMovement)
+      : (character.movement ?? previousMovementFormula) + calculatedMovement - previousMovementFormula,
+  };
 }
 
 /**

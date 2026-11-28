@@ -2,8 +2,17 @@ import React, { useRef } from 'react';
 import { useCharacters } from '../../context/CharacterContext.jsx';
 import { useCombat } from '../../context/CombatContext.jsx';
 
-export default function Header({ activeTab, setActiveTab }) {
-  const { characters, exportData, importData } = useCharacters();
+export default function Header({
+  activeTab,
+  setActiveTab,
+  currentProfile,
+  isMaster,
+  currentCampaign,
+  campaigns,
+  onSelectCampaign,
+  onLogout,
+}) {
+  const { visibleCharacters, exportData, importData } = useCharacters();
   const { combat } = useCombat();
   const fileInputRef = useRef(null);
 
@@ -19,7 +28,7 @@ export default function Header({ activeTab, setActiveTab }) {
     <header className="border-b border-zinc-800 bg-zinc-950 sticky top-0 z-30">
       <div className="max-w-7xl mx-auto px-4 py-3 flex flex-wrap justify-between items-center gap-3">
         {/* Logo e Título */}
-        <div className="flex items-center space-x-3">
+        <div className="header-branding flex items-center space-x-3">
           <div className="w-10 h-10 rounded-lg bg-gradient-to-br from-red-600 to-zinc-900 flex items-center justify-center text-white font-extrabold text-xl shadow-lg border border-red-500/30">
             <i className="fa-solid fa-dragon text-red-400 me-0.5"></i>
           </div>
@@ -49,7 +58,7 @@ export default function Header({ activeTab, setActiveTab }) {
             <i className="fa-solid fa-users text-xs"></i>
             <span>Personagens</span>
             <span className="text-[10px] bg-zinc-950/60 px-1.5 py-0.2 rounded-full border border-zinc-700/50">
-              {characters.length}
+              {visibleCharacters.length}
             </span>
           </button>
 
@@ -79,10 +88,54 @@ export default function Header({ activeTab, setActiveTab }) {
             <i className="fa-solid fa-dice-d20 text-xs"></i>
             <span>Dados</span>
           </button>
+
+          {isMaster && (
+            <button
+              onClick={() => setActiveTab('settings')}
+              className={`px-3 sm:px-4 py-1.5 text-xs sm:text-sm font-semibold rounded-md transition-all flex items-center gap-2 ${
+                activeTab === 'settings'
+                  ? 'bg-red-600 text-white shadow'
+                  : 'text-zinc-400 hover:text-white hover:bg-zinc-800'
+              }`}
+            >
+              <i className="fa-solid fa-gear text-xs"></i>
+              <span>Configurações</span>
+            </button>
+          )}
         </nav>
 
         {/* Ações de Backup */}
         <div className="flex items-center space-x-2">
+          {campaigns.length > 1 ? (
+            <label className="sr-only" htmlFor="active-campaign-select">Campanha ativa</label>
+          ) : null}
+          {campaigns.length > 1 ? (
+            <select
+              id="active-campaign-select"
+              value={currentCampaign.id}
+              onChange={(event) => onSelectCampaign(event.target.value)}
+              className="max-w-40 rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-2 text-xs text-zinc-300"
+            >
+              {campaigns.map((campaign) => (
+                <option key={campaign.id} value={campaign.id}>{campaign.name}</option>
+              ))}
+            </select>
+          ) : (
+            <span className="hidden lg:inline max-w-40 truncate text-xs text-zinc-500" title={currentCampaign.name}>
+              <i className="fa-solid fa-book-open me-1.5"></i>{currentCampaign.name}
+            </span>
+          )}
+          <span className="hidden sm:inline text-xs text-zinc-400">
+            <i className="fa-solid fa-user me-1.5"></i>{currentProfile.name}
+          </span>
+          <button
+            onClick={onLogout}
+            title="Trocar perfil"
+            className="p-2 text-xs bg-zinc-900 hover:bg-zinc-800 text-zinc-300 rounded-lg border border-zinc-800 transition"
+          >
+            <i className="fa-solid fa-right-from-bracket"></i>
+            <span className="sr-only">Trocar perfil</span>
+          </button>
           <button
             onClick={exportData}
             title="Exportar Backup JSON"

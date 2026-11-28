@@ -3,7 +3,7 @@ import { useCharacters } from '../../context/CharacterContext.jsx';
 import { useCombat } from '../../context/CombatContext.jsx';
 
 export default function CombatSetup() {
-  const { characters } = useCharacters();
+  const { visibleCharacters } = useCharacters();
   const {
     selectedForCombat,
     toggleSelectForCombat,
@@ -52,14 +52,14 @@ export default function CombatSetup() {
         </div>
       </div>
 
-      {characters.length === 0 ? (
+      {visibleCharacters.length === 0 ? (
         <div className="text-center py-12 text-zinc-500">
           <i className="fa-solid fa-users text-3xl mb-2 text-zinc-600 block"></i>
           Nenhum personagem cadastrado. Crie fichas na aba "Fichas & Personagens" antes de iniciar o combate.
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 my-6">
-          {characters.map(char => {
+          {visibleCharacters.map(char => {
             const isSelected = selectedForCombat.includes(char.id);
             return (
               <label

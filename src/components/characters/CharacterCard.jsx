@@ -1,9 +1,11 @@
 import React from 'react';
 import { useCharacters } from '../../context/CharacterContext.jsx';
-import { ECOS_GODS } from '../../constants/rules.js';
+import { useProfiles } from '../../context/ProfileContext.jsx';
+import { ECOS_GODS, getArmorAdjustedStats } from '../../constants/rules.js';
 
 export default function CharacterCard({ character }) {
   const { openModal, openViewModal, duplicateCharacter, deleteCharacter } = useCharacters();
+  const { profiles } = useProfiles();
 
   let badgeStyle = 'bg-red-950 text-red-400 border-red-800';
   if (character.type === 'Jogador') badgeStyle = 'bg-blue-950 text-blue-400 border-blue-800';
@@ -13,7 +15,10 @@ export default function CharacterCard({ character }) {
   const hpCurrent = character.hpCurrent ?? hpMax;
   const focusMax = character.resourceMax ?? 0;
   const focusCurrent = character.resourceCurrent ?? focusMax;
+  const { defense } = getArmorAdjustedStats(character);
   const god = ECOS_GODS.find((item) => item.id === character.god);
+  const ownerName = profiles.find((profile) => profile.id === character.ownerProfileId)?.name
+    || (character.ownerProfileId ? 'Perfil removido' : 'Sem dono');
 
   return (
     <article
@@ -61,6 +66,9 @@ export default function CharacterCard({ character }) {
                   {god.name}
                 </span>
               )}
+              <span className="text-[11px] font-semibold text-zinc-500">
+                <i className="fa-solid fa-user-tag me-1"></i>Dono: {ownerName}
+              </span>
             </div>
           </div>
 
@@ -117,7 +125,7 @@ export default function CharacterCard({ character }) {
           </div>
           <div className="bg-zinc-950 p-1.5 rounded-lg border border-zinc-800">
             <span className="text-zinc-500 block text-[9px] font-bold uppercase">Defesa</span>
-            <span className="font-black text-blue-400 text-sm">{character.defense ?? 10}</span>
+            <span className="font-black text-blue-400 text-sm">{defense ?? 10}</span>
           </div>
         </div>
       </div>

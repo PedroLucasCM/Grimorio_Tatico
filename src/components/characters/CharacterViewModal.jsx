@@ -1,12 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { useCharacters } from '../../context/CharacterContext.jsx';
 import {
-  calculateEcosDefense,
   calculateEcosHumanity,
   calculateEcosInitBonus,
   calculateEcosMaxPf,
   calculateEcosMaxPv,
-  calculateEcosMovement,
   ECOS_ARMORS,
   ECOS_CLASSES,
   ECOS_GODS,
@@ -14,11 +12,14 @@ import {
   ECOS_SKILLS,
   SKILL_TRAINING_TIERS,
   buildPermanentPassiveEffects,
+  getArmorRules,
+  getArmorAdjustedStats,
 } from '../../constants/rules.js';
 import { formatTime, rollEcosAttributeTest } from '../../utils/diceRoller.js';
 import { useDice } from '../../context/DiceContext.jsx';
 import { useFeed } from '../../context/FeedContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
+import { useProfiles } from '../../context/ProfileContext.jsx';
 import { getCanonicalConditionName, getConditionColor } from '../../constants/conditions.js';
 
 const ATTRIBUTE_LABELS = [
@@ -140,6 +141,7 @@ export default function CharacterViewModal({ readOnly = false }) {
   const { addDiceLog } = useDice();
   const { addFeedEvent, revealDiceFeed, lowerFeed } = useFeed();
   const { showToast } = useToast();
+  const { profiles } = useProfiles();
   const [activeTab, setActiveTab] = useState('ficha');
   const [expandedPassiveKeys, setExpandedPassiveKeys] = useState([]);
 
@@ -166,27 +168,26 @@ export default function CharacterViewModal({ readOnly = false }) {
   if (!viewingCharacter) return null;
 
   const character = viewingCharacter;
+  const ownerName = profiles.find((profile) => profile.id === character.ownerProfileId)?.name
+    || (character.ownerProfileId ? 'Perfil removido' : 'Sem dono');
   const characterClass = ECOS_CLASSES[character.characterClass];
   const race = ECOS_RACES.find((item) => item.id === character.race);
   const lineage = characterClass?.lineages?.[character.lineage];
   const god = ECOS_GODS.find((item) => item.id === character.god);
   const armor = ECOS_ARMORS.find((item) => item.id === character.armor);
   const attributes = character.attributes || {};
+  const armorRules = getArmorRules(character.armor, attributes);
   const agility = attributes.agi ?? attributes.des ?? 0;
+  const armorStats = getArmorAdjustedStats(character);
   const hpMax = character.hpMax ?? calculateEcosMaxPv(character.characterClass, attributes.vig ?? attributes.con ?? 0);
   const hpCurrent = character.hpCurrent ?? hpMax;
   const resourceMax = character.resourceMax ?? calculateEcosMaxPf(character.characterClass, attributes.pre ?? attributes.sab ?? 0);
   const resourceCurrent = character.resourceCurrent ?? resourceMax;
-  const defense = character.defense ?? calculateEcosDefense(
-    armor?.bonusCa || 0,
-    agility,
-    character.race,
-    character.characterClass
-  );
+  const defense = armorStats.defense;
   const humanityMax = character.humanityMax ?? calculateEcosHumanity(character.characterClass);
   const humanityCurrent = character.humanityCurrent ?? humanityMax;
   const initiative = character.initBonus ?? calculateEcosInitBonus(agility, character.race, character.god);
-  const movement = character.movement ?? calculateEcosMovement(agility, character.race);
+  const movement = armorStats.movement;
   const weapons = Array.isArray(character.weapons) ? character.weapons.filter((item) => item.name) : [];
   const consumables = Array.isArray(character.consumables) ? character.consumables.filter((item) => item.name) : [];
   const spells = Array.isArray(character.spells) ? character.spells.filter((item) => item.name) : [];
@@ -245,9 +246,12 @@ export default function CharacterViewModal({ readOnly = false }) {
     }
 
     const trainingBonus = isTrained ? SKILL_TRAINING_TIERS.treinado.bonus : 0;
+    const armorPenalty = (armorRules.skillPenalties?.[skill?.id] || 0)
+      - (armorRules.overloaded && ['for', 'agi', 'vig'].includes(attributeKey) ? 2 : 0);
+    const modifier = trainingBonus + armorPenalty;
     const isExhausted = (character.conditions || []).includes('Exausto')
       || (resourceCurrent === 0 && resourceMax > 0);
-    const result = rollEcosAttributeTest(attributeValue, trainingBonus, isExhausted);
+    const result = rollEcosAttributeTest(attributeValue, modifier, isExhausted);
     const time = formatTime();
     const testName = skill ? `perícia ${name} (${skill.attr})` : `atributo ${name} (${attribute.toUpperCase()})`;
     const outcome = result.isCritSuccess
@@ -272,7 +276,7 @@ export default function CharacterViewModal({ readOnly = false }) {
       time,
       sides: 20,
       count: result.diceCount,
-      mod: trainingBonus,
+      mod: modifier,
       rolls: result.rolls,
       total: result.total,
       customText: detail,
@@ -326,6 +330,9 @@ export default function CharacterViewModal({ readOnly = false }) {
               <h2 id="character-view-title" className="truncate text-xl font-extrabold text-zinc-100 sm:text-2xl">
                 {character.name || 'Personagem sem nome'}
               </h2>
+              <p className="mt-1 text-xs text-zinc-500">
+                <i className="fa-solid fa-user-tag me-1"></i>Dono: {ownerName}
+              </p>
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -385,6 +392,11 @@ export default function CharacterViewModal({ readOnly = false }) {
           </div>
           {armor?.description && (
             <p className="mt-2 text-[10px] leading-relaxed text-zinc-500">{armor.description}</p>
+          )}
+          {armor && armor.id !== 'none' && (
+            <p className={`mt-1 text-[10px] font-semibold ${armorRules.meetsRequirements ? 'text-emerald-400' : 'text-amber-300'}`}>
+              {armorRules.meetsRequirements ? 'Requisitos atendidos.' : 'Requisitos não atendidos: penalidades aplicadas.'}
+            </p>
           )}
 
           <Section title="Estatísticas derivadas & combate" icon="fa-heart-pulse" className="mt-3">
