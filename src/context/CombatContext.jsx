@@ -1,7 +1,9 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { loadStoredData, saveStoredDataDebounced } from '../utils/storage.js';
 import { generateId } from '../data/initialData.js';
+import { supabase, isSupabaseConfigured } from '../lib/supabase.js';
 import { useCharacters } from './CharacterContext.jsx';
+import { useProfiles } from './ProfileContext.jsx';
 import { useToast } from './ToastContext.jsx';
 import { useFeed } from './FeedContext.jsx';
 import { useDice } from './DiceContext.jsx';
@@ -17,6 +19,35 @@ import { getCanonicalConditionName, normalizeConditionName } from '../constants/
 import { CONSUMABLE_PRESETS, SPELL_PRESETS } from '../constants/presets.js';
 
 const CombatContext = createContext(null);
+
+function createCombatantId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return generateId();
+}
+
+function buildCombatantRow(combatant, campaignId, sessionId) {
+  return {
+    id: combatant.combatantId || combatant.instanceId,
+    campaign_id: campaignId,
+    combat_id: sessionId,
+    character_id: combatant.id || null,
+    owner_user_id: combatant.ownerProfileId || null,
+    name: combatant.name || 'Combatente',
+    character_type: combatant.type || 'Jogador',
+    initiative: Number.isFinite(combatant.rolledInit) ? Math.trunc(combatant.rolledInit) : 0,
+    conditions: Array.isArray(combatant.conditions) ? combatant.conditions : [],
+  };
+}
+
+function buildPrivateStateRow(combatant, campaignId) {
+  return {
+    combatant_id: combatant.combatantId || combatant.instanceId,
+    campaign_id: campaignId,
+    state: combatant,
+  };
+}
 
 function rollDamageDice(count, sides, useMaximum = false) {
   return Array.from({ length: count }, () => (
@@ -192,16 +223,29 @@ function rollSkillCheck(combatant, skillId, dc = 0) {
 
 export function CombatProvider({ children }) {
   const { characters, visibleCharacters, updateCombatantEffects } = useCharacters();
+  const { activeCampaign, isMaster, user } = useProfiles();
   const { showToast } = useToast();
   const { addFeedEvent } = useFeed();
   const { addDiceLog } = useDice();
+  const activeCampaignId = activeCampaign?.id || null;
+  const useRemoteStorage = isSupabaseConfigured && Boolean(supabase);
 
   const [selectedForCombat, setSelectedForCombat] = useState(() => {
+    if (useRemoteStorage) return [];
     const saved = loadStoredData();
     return saved?.selectedForCombat || [];
   });
 
   const [combat, setCombat] = useState(() => {
+    if (useRemoteStorage) {
+      return {
+        active: false,
+        sessionId: null,
+        round: 1,
+        turnIndex: 0,
+        combatants: []
+      };
+    }
     const saved = loadStoredData();
     return saved?.combat || {
       active: false,
@@ -212,20 +256,191 @@ export function CombatProvider({ children }) {
   });
 
   const [pendingAction, setPendingAction] = useState(null);
+  const skipNextRemoteSyncRef = useRef(false);
+  const syncTimerRef = useRef(null);
+  const reloadTimerRef = useRef(null);
 
-  // Persiste estado de combate
-  useEffect(() => {
-    const current = loadStoredData() || {};
-    saveStoredDataDebounced({
-      ...current,
-      selectedForCombat,
-      combat
+  const loadCombatFromSupabase = useCallback(async () => {
+    if (!useRemoteStorage) return;
+    if (!user || !activeCampaignId) {
+      skipNextRemoteSyncRef.current = true;
+      setCombat({ active: false, sessionId: null, round: 1, turnIndex: 0, combatants: [] });
+      return;
+    }
+
+    const { data: session, error: sessionError } = await supabase
+      .from('combat_sessions')
+      .select('id, campaign_id, status, round, turn_index, revision')
+      .eq('campaign_id', activeCampaignId)
+      .eq('status', 'active')
+      .maybeSingle();
+
+    if (sessionError) {
+      showToast(`Erro ao carregar combate: ${sessionError.message}`, 'error');
+      return;
+    }
+
+    if (!session) {
+      skipNextRemoteSyncRef.current = true;
+      setCombat({ active: false, sessionId: null, round: 1, turnIndex: 0, combatants: [] });
+      return;
+    }
+
+    const [combatantsRes, privateRes] = await Promise.all([
+      supabase
+        .from('combatants')
+        .select('id, character_id, owner_user_id, name, character_type, initiative, conditions')
+        .eq('combat_id', session.id)
+        .eq('campaign_id', activeCampaignId)
+        .order('initiative', { ascending: false })
+        .order('name', { ascending: true }),
+      supabase
+        .from('combatant_private_state')
+        .select('combatant_id, state')
+        .eq('campaign_id', activeCampaignId),
+    ]);
+
+    if (combatantsRes.error) {
+      showToast(`Erro ao carregar combatentes: ${combatantsRes.error.message}`, 'error');
+      return;
+    }
+    if (privateRes.error) {
+      showToast(`Erro ao carregar estado do combate: ${privateRes.error.message}`, 'error');
+      return;
+    }
+
+    const privateMap = new Map((privateRes.data || []).map((row) => [row.combatant_id, row.state]));
+    const loadedCombatants = (combatantsRes.data || []).map((row) => {
+      const privateState = privateMap.get(row.id);
+      if (privateState && typeof privateState === 'object') {
+        return {
+          ...privateState,
+          id: row.character_id || privateState.id || row.id,
+          combatantId: row.id,
+          instanceId: row.id,
+          ownerProfileId: row.owner_user_id || '',
+          name: row.name,
+          type: row.character_type,
+          rolledInit: row.initiative,
+          conditions: Array.isArray(row.conditions) ? row.conditions : [],
+          hasPrivateState: true,
+        };
+      }
+      return {
+        id: row.character_id || row.id,
+        combatantId: row.id,
+        instanceId: row.id,
+        ownerProfileId: row.owner_user_id || '',
+        name: row.name,
+        type: row.character_type,
+        rolledInit: row.initiative,
+        conditions: Array.isArray(row.conditions) ? row.conditions : [],
+        hasPrivateState: false,
+      };
     });
-  }, [selectedForCombat, combat]);
+
+    loadedCombatants.sort((a, b) => {
+      if (b.rolledInit !== a.rolledInit) return b.rolledInit - a.rolledInit;
+      const agiA = a.attributes?.agi ?? a.attributes?.des ?? 0;
+      const agiB = b.attributes?.agi ?? b.attributes?.des ?? 0;
+      return agiB - agiA;
+    });
+
+    skipNextRemoteSyncRef.current = true;
+    setCombat({
+      active: true,
+      sessionId: session.id,
+      round: session.round,
+      turnIndex: Math.min(session.turn_index, Math.max(0, loadedCombatants.length - 1)),
+      combatants: loadedCombatants,
+    });
+  }, [activeCampaignId, showToast, useRemoteStorage, user]);
 
   useEffect(() => {
+    if (!useRemoteStorage) return undefined;
+    loadCombatFromSupabase();
+
+    if (!user || !activeCampaignId) return undefined;
+    const scheduleReload = () => {
+      if (reloadTimerRef.current) window.clearTimeout(reloadTimerRef.current);
+      reloadTimerRef.current = window.setTimeout(() => {
+        loadCombatFromSupabase();
+      }, 150);
+    };
+
+    const channel = supabase
+      .channel(`combat:${activeCampaignId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'combat_sessions', filter: `campaign_id=eq.${activeCampaignId}` }, scheduleReload)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'combatants', filter: `campaign_id=eq.${activeCampaignId}` }, scheduleReload)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'combatant_private_state', filter: `campaign_id=eq.${activeCampaignId}` }, scheduleReload)
+      .subscribe();
+
+    return () => {
+      if (reloadTimerRef.current) window.clearTimeout(reloadTimerRef.current);
+      supabase.removeChannel(channel);
+    };
+  }, [activeCampaignId, loadCombatFromSupabase, useRemoteStorage, user]);
+
+  // Persiste estado de combate (localStorage no modo offline ou Supabase para o Mestre)
+  useEffect(() => {
+    if (!useRemoteStorage) {
+      const current = loadStoredData() || {};
+      saveStoredDataDebounced({
+        ...current,
+        selectedForCombat,
+        combat
+      });
+      return;
+    }
+
+    if (skipNextRemoteSyncRef.current) {
+      skipNextRemoteSyncRef.current = false;
+      return;
+    }
+
+    if (!isMaster || !activeCampaignId || !user?.id || !combat.active || !combat.sessionId) return;
+
+    if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+    const snapshot = combat;
+    syncTimerRef.current = window.setTimeout(async () => {
+      const { error: sessionError } = await supabase
+        .from('combat_sessions')
+        .update({
+          round: snapshot.round,
+          turn_index: snapshot.turnIndex,
+          updated_by: user.id,
+        })
+        .eq('id', snapshot.sessionId)
+        .eq('campaign_id', activeCampaignId);
+
+      if (sessionError) {
+        showToast(`Erro ao sincronizar turno: ${sessionError.message}`, 'error');
+        return;
+      }
+
+      if (snapshot.combatants.length > 0) {
+        const combatantRows = snapshot.combatants.map((c) => buildCombatantRow(c, activeCampaignId, snapshot.sessionId));
+        const privateRows = snapshot.combatants.map((c) => buildPrivateStateRow(c, activeCampaignId));
+
+        const [combRes, privRes] = await Promise.all([
+          supabase.from('combatants').upsert(combatantRows, { onConflict: 'id' }),
+          supabase.from('combatant_private_state').upsert(privateRows, { onConflict: 'combatant_id' }),
+        ]);
+
+        if (combRes.error) showToast(`Erro ao sincronizar combatentes: ${combRes.error.message}`, 'error');
+        else if (privRes.error) showToast(`Erro ao sincronizar estado: ${privRes.error.message}`, 'error');
+      }
+    }, 250);
+  }, [activeCampaignId, combat, isMaster, selectedForCombat, showToast, useRemoteStorage, user?.id]);
+
+  useEffect(() => () => {
+    if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+  }, []);
+
+  useEffect(() => {
+    if (useRemoteStorage && !isMaster) return;
     updateCombatantEffects(combat.combatants);
-  }, [combat.combatants, updateCombatantEffects]);
+  }, [combat.combatants, isMaster, updateCombatantEffects, useRemoteStorage]);
 
   const toggleSelectForCombat = useCallback((id) => {
     setSelectedForCombat(prev => 
@@ -241,7 +456,11 @@ export function CombatProvider({ children }) {
     }
   }, [visibleCharacters]);
 
-  const startCombat = useCallback(() => {
+  const startCombat = useCallback(async () => {
+    if (useRemoteStorage && !isMaster) {
+      showToast('Apenas o Mestre pode iniciar o combate.', 'error');
+      return;
+    }
     const visibleCharacterIds = new Set(visibleCharacters.map((character) => character.id));
     const selectedCharacterIds = selectedForCombat.filter((id) => visibleCharacterIds.has(id));
     if (selectedCharacterIds.length === 0) {
@@ -284,9 +503,13 @@ export function CombatProvider({ children }) {
       const persistentCombatEffects = (template.activeEffects || [])
         .filter((effect) => effect.id === 'magia-inata');
 
+      const combatantId = useRemoteStorage ? createCombatantId() : generateId();
       combatants.push({
         id: template.id,
-        instanceId: generateId(),
+        combatantId,
+        instanceId: combatantId,
+        ownerProfileId: template.ownerProfileId || '',
+        hasPrivateState: true,
         name: template.name,
         type: template.type,
         race: template.race || 'Humano',
@@ -339,12 +562,60 @@ export function CombatProvider({ children }) {
       return agiB - agiA;
     });
 
-    setCombat({
-      active: true,
-      round: 1,
-      turnIndex: 0,
-      combatants
-    });
+    if (useRemoteStorage) {
+      if (!activeCampaignId || !user?.id) {
+        showToast('Selecione uma campanha antes de iniciar o combate.', 'error');
+        return;
+      }
+
+      await supabase
+        .from('combat_sessions')
+        .update({ status: 'ended', updated_by: user.id })
+        .eq('campaign_id', activeCampaignId)
+        .eq('status', 'active');
+
+      const { data: session, error: sessionError } = await supabase
+        .from('combat_sessions')
+        .insert({
+          campaign_id: activeCampaignId,
+          status: 'active',
+          round: 1,
+          turn_index: 0,
+        })
+        .select('id')
+        .single();
+
+      if (sessionError || !session) {
+        showToast(`Erro ao iniciar combate: ${sessionError?.message || 'falha desconhecida'}`, 'error');
+        return;
+      }
+
+      const [combRes, privRes] = await Promise.all([
+        supabase.from('combatants').insert(combatants.map((c) => buildCombatantRow(c, activeCampaignId, session.id))),
+        supabase.from('combatant_private_state').insert(combatants.map((c) => buildPrivateStateRow(c, activeCampaignId))),
+      ]);
+
+      if (combRes.error || privRes.error) {
+        showToast(`Erro ao registrar combatentes: ${(combRes.error || privRes.error).message}`, 'error');
+        return;
+      }
+
+      skipNextRemoteSyncRef.current = true;
+      setCombat({
+        active: true,
+        sessionId: session.id,
+        round: 1,
+        turnIndex: 0,
+        combatants
+      });
+    } else {
+      setCombat({
+        active: true,
+        round: 1,
+        turnIndex: 0,
+        combatants
+      });
+    }
 
     showToast("Iniciativa rolada! Combate iniciado.");
     addFeedEvent({
@@ -354,17 +625,40 @@ export function CombatProvider({ children }) {
       badge: 'Início',
       badgeColor: 'bg-red-950 text-red-400 border-red-800'
     });
-  }, [selectedForCombat, visibleCharacters, characters, showToast, addFeedEvent]);
+  }, [activeCampaignId, isMaster, selectedForCombat, visibleCharacters, characters, showToast, addFeedEvent, useRemoteStorage, user?.id]);
 
-  const endCombat = useCallback(() => {
+  const endCombat = useCallback(async () => {
+    if (useRemoteStorage && !isMaster) {
+      showToast('Apenas o Mestre pode encerrar o combate.', 'error');
+      return;
+    }
     if (window.confirm("Encerrar o combate atual? O estado do combate será apagado.")) {
+      if (syncTimerRef.current) {
+        window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
+      if (useRemoteStorage && activeCampaignId && user?.id) {
+        const query = supabase
+          .from('combat_sessions')
+          .update({ status: 'ended', updated_by: user.id })
+          .eq('campaign_id', activeCampaignId)
+          .eq('status', 'active');
+        const { error } = combat.sessionId ? await query.eq('id', combat.sessionId) : await query;
+        if (error) {
+          showToast(`Erro ao encerrar combate: ${error.message}`, 'error');
+          return;
+        }
+      }
+
       updateCombatantEffects(combat.combatants.map((combatant) => ({
         ...combatant,
         activeEffects: (combatant.activeEffects || []).filter((effect) => effect.id === 'magia-inata'),
         temporaryHp: 0,
       })));
+      skipNextRemoteSyncRef.current = true;
       setCombat({
         active: false,
+        sessionId: null,
         round: 1,
         turnIndex: 0,
         combatants: []
@@ -378,7 +672,7 @@ export function CombatProvider({ children }) {
         badgeColor: 'bg-zinc-800 text-zinc-400 border-zinc-700'
       });
     }
-  }, [combat.combatants, updateCombatantEffects, showToast, addFeedEvent]);
+  }, [activeCampaignId, combat.combatants, combat.sessionId, isMaster, updateCombatantEffects, showToast, addFeedEvent, useRemoteStorage, user?.id]);
 
   const nextTurn = useCallback(() => {
     if (!combat.active || combat.combatants.length === 0) return;

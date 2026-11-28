@@ -1,15 +1,29 @@
 import React from 'react';
 import { useCharacters } from '../../context/CharacterContext.jsx';
 import { useCombat } from '../../context/CombatContext.jsx';
+import { useProfiles } from '../../context/ProfileContext.jsx';
 
 export default function CombatSetup() {
   const { visibleCharacters } = useCharacters();
+  const { isMaster, configured } = useProfiles();
   const {
     selectedForCombat,
     toggleSelectForCombat,
     selectAllForCombat,
     startCombat
   } = useCombat();
+
+  if (configured && !isMaster) {
+    return (
+      <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-10 text-center shadow-xl space-y-2">
+        <i className="fa-solid fa-hourglass-half text-3xl text-zinc-500"></i>
+        <h2 className="text-lg font-bold text-zinc-100">Nenhum combate ativo no momento</h2>
+        <p className="text-sm text-zinc-400">
+          Aguardando o Mestre iniciar o combate. Assim que começar, a ordem de iniciativa aparecerá aqui automaticamente.
+        </p>
+      </div>
+    );
+  }
 
   const getTypeBadge = (type) => {
     switch (type) {

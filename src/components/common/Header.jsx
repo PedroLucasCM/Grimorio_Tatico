@@ -10,6 +10,7 @@ export default function Header({
   currentCampaign,
   campaigns,
   onSelectCampaign,
+  onExitCampaign,
   onLogout,
 }) {
   const { visibleCharacters, exportData, importData } = useCharacters();
@@ -129,12 +130,20 @@ export default function Header({
             <i className="fa-solid fa-user me-1.5"></i>{currentProfile.name}
           </span>
           <button
+            onClick={onExitCampaign}
+            title="Voltar para seleção de mesas"
+            className="p-2 text-xs bg-zinc-900 hover:bg-zinc-800 text-zinc-300 rounded-lg border border-zinc-800 transition flex items-center gap-1.5"
+          >
+            <i className="fa-solid fa-table-list"></i>
+            <span className="hidden md:inline">Mesas</span>
+          </button>
+          <button
             onClick={onLogout}
-            title="Trocar perfil"
+            title="Sair da conta"
             className="p-2 text-xs bg-zinc-900 hover:bg-zinc-800 text-zinc-300 rounded-lg border border-zinc-800 transition"
           >
             <i className="fa-solid fa-right-from-bracket"></i>
-            <span className="sr-only">Trocar perfil</span>
+            <span className="sr-only">Sair da conta</span>
           </button>
           <button
             onClick={exportData}

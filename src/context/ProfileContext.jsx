@@ -105,9 +105,7 @@ export function ProfileProvider({ children }) {
     }).filter(Boolean);
 
     const preferredId = getStoredCampaignId(userId);
-    const selectedCampaign = nextCampaigns.find((campaign) => campaign.id === preferredId)
-      || nextCampaigns[0]
-      || null;
+    const selectedCampaign = nextCampaigns.find((campaign) => campaign.id === preferredId) || null;
 
     setAccountProfile(profileResult.data);
     setCampaigns(nextCampaigns);
@@ -231,9 +229,15 @@ export function ProfileProvider({ children }) {
 
   const logout = useCallback(async () => {
     if (!supabase) return { ok: false, error: 'O Supabase não está configurado neste app.' };
+    if (user?.id) storeCampaignId(user.id, null);
     const { error } = await supabase.auth.signOut();
     return error ? { ok: false, error: error.message } : { ok: true };
-  }, []);
+  }, [user?.id]);
+
+  const exitCampaign = useCallback(() => {
+    if (user?.id) storeCampaignId(user.id, null);
+    setActiveCampaignId(null);
+  }, [user?.id]);
 
   const createCampaign = useCallback(async (name) => {
     if (!supabase || !user) return { ok: false, error: 'Entre na conta antes de criar uma campanha.' };
@@ -392,6 +396,7 @@ export function ProfileProvider({ children }) {
     createInvite,
     retryWorkspace,
     selectCampaign,
+    exitCampaign,
     createProfile,
     updateProfile,
     deleteProfile,
@@ -413,6 +418,7 @@ export function ProfileProvider({ children }) {
     createInvite,
     retryWorkspace,
     selectCampaign,
+    exitCampaign,
     createProfile,
     updateProfile,
     deleteProfile,

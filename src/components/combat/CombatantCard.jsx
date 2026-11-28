@@ -143,6 +143,57 @@ export default function CombatantCard({ combatant, isActive }) {
     .map((spell, index) => ({ spell, index }))
     .filter(({ spell }) => !isPassiveAbility(spell, passiveEffects));
 
+  const hasPrivateState = combatant.hasPrivateState !== false;
+
+  if (!hasPrivateState) {
+    return (
+      <div className={`bg-zinc-900 border rounded-2xl p-4 transition-all ${
+        isActive ? 'border-red-600 bg-zinc-900/90 glow-active ring-1 ring-red-500' : 'border-zinc-800 opacity-90'
+      }`}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center space-x-3">
+            <div className="flex flex-col items-center justify-center min-w-[50px] py-2 px-2 bg-zinc-950 border border-zinc-800 rounded-xl">
+              <span className="text-[9px] font-bold text-zinc-500 uppercase">Inic</span>
+              <span className="font-black text-lg text-red-400">{combatant.rolledInit}</span>
+            </div>
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950 text-sm font-bold text-zinc-500">
+              {combatant.name?.charAt(0)?.toUpperCase() || '?'}
+            </div>
+            <div>
+              <div className="flex items-center space-x-2">
+                <h4 className="font-extrabold text-base text-zinc-100">{combatant.name}</h4>
+                {isActive && (
+                  <span className="text-[10px] bg-red-600 text-white font-black px-2 py-0.5 rounded-full uppercase animate-pulse">
+                    TURNO ATUAL
+                  </span>
+                )}
+              </div>
+              <div className="text-xs text-zinc-400 flex flex-wrap items-center gap-1.5 mt-1">
+                <span
+                  data-character-type={combatant.type}
+                  className="combatant-type-badge text-[10px] px-1.5 py-0.2 rounded font-semibold"
+                >
+                  {combatant.type}
+                </span>
+                {(combatant.conditions || []).map((condition) => (
+                  <span
+                    key={condition}
+                    className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${getConditionColor(condition)}`}
+                  >
+                    {condition}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+          <span className="text-[11px] text-zinc-500 italic">
+            <i className="fa-solid fa-lock me-1"></i>Atributos ocultos
+          </span>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className={`bg-zinc-900 border rounded-2xl p-4 transition-all ${
       isActive ? 'border-red-600 bg-zinc-900/90 glow-active ring-1 ring-red-500' : 'border-zinc-800 opacity-90 hover:opacity-100'

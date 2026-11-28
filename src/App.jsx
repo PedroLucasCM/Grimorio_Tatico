@@ -28,6 +28,7 @@ function MainLayout() {
     isMaster,
     logout,
     selectCampaign,
+    exitCampaign,
   } = useProfiles();
   const { showToast } = useToast();
   const handleSelectCampaign = (campaignId) => {
@@ -69,6 +70,10 @@ function MainLayout() {
         currentCampaign={activeCampaign}
         campaigns={campaigns}
         onSelectCampaign={handleSelectCampaign}
+        onExitCampaign={() => {
+          setActiveTab('chars');
+          exitCampaign();
+        }}
         onLogout={async () => {
           setActiveTab('chars');
           const result = await logout();
