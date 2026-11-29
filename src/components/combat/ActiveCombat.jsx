@@ -4,11 +4,12 @@ import { useProfiles } from '../../context/ProfileContext.jsx';
 import CombatantCard from './CombatantCard.jsx';
 
 export default function ActiveCombat() {
-  const { combat, nextTurn, prevTurn, endCombat } = useCombat();
-  const { isMaster, configured } = useProfiles();
+  const { combat, nextTurn, prevTurn, endCombat, endMyTurn } = useCombat();
+  const { isMaster, configured, user } = useProfiles();
   const canControlCombat = !configured || isMaster;
 
   const activeCombatant = combat.combatants[combat.turnIndex] || null;
+  const isMyTurn = Boolean(activeCombatant && user?.id && activeCombatant.ownerProfileId === user.id);
 
   return (
     <div className="space-y-6">
@@ -61,9 +62,19 @@ export default function ActiveCombat() {
               <i className="fa-solid fa-stop"></i> Encerrar
             </button>
           </div>
+        ) : isMyTurn ? (
+          <button
+            type="button"
+            onClick={endMyTurn}
+            className="px-6 py-2.5 bg-red-600 hover:bg-red-500 text-white font-extrabold text-sm rounded-xl shadow-lg shadow-red-950 transition flex items-center gap-2 transform active:scale-95"
+            title="Encerrar seu turno atual e passar para o próximo combatente"
+          >
+            <i className="fa-solid fa-forward-step"></i> Encerrar Meu Turno
+          </button>
         ) : (
           <span className="text-xs font-semibold text-zinc-400 bg-zinc-950 border border-zinc-800 px-3 py-2 rounded-lg">
-            <i className="fa-solid fa-eye me-1.5 text-zinc-500"></i>Modo Jogador (sincronizado)
+            <i className="fa-solid fa-eye me-1.5 text-zinc-500"></i>
+            {activeCombatant ? `Turno de ${activeCombatant.name}` : 'Modo Jogador (sincronizado)'}
           </span>
         )}
       </div>

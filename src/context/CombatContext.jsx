@@ -422,13 +422,13 @@ export function CombatProvider({ children }) {
         const combatantRows = snapshot.combatants.map((c) => buildCombatantRow(c, activeCampaignId, snapshot.sessionId));
         const privateRows = snapshot.combatants.map((c) => buildPrivateStateRow(c, activeCampaignId));
 
-        const [combRes, privRes] = await Promise.all([
-          supabase.from('combatants').upsert(combatantRows, { onConflict: 'id' }),
-          supabase.from('combatant_private_state').upsert(privateRows, { onConflict: 'combatant_id' }),
-        ]);
-
-        if (combRes.error) showToast(`Erro ao sincronizar combatentes: ${combRes.error.message}`, 'error');
-        else if (privRes.error) showToast(`Erro ao sincronizar estado: ${privRes.error.message}`, 'error');
+        const combRes = await supabase.from('combatants').upsert(combatantRows, { onConflict: 'id' });
+        if (combRes.error) {
+          showToast(`Erro ao sincronizar combatentes: ${combRes.error.message}`, 'error');
+          return;
+        }
+        const privRes = await supabase.from('combatant_private_state').upsert(privateRows, { onConflict: 'combatant_id' });
+        if (privRes.error) showToast(`Erro ao sincronizar estado: ${privRes.error.message}`, 'error');
       }
     }, 250);
   }, [activeCampaignId, combat, isMaster, selectedForCombat, showToast, useRemoteStorage, user?.id]);
@@ -590,13 +590,23 @@ export function CombatProvider({ children }) {
         return;
       }
 
-      const [combRes, privRes] = await Promise.all([
-        supabase.from('combatants').insert(combatants.map((c) => buildCombatantRow(c, activeCampaignId, session.id))),
-        supabase.from('combatant_private_state').insert(combatants.map((c) => buildPrivateStateRow(c, activeCampaignId))),
-      ]);
+      const combRes = await supabase
+        .from('combatants')
+        .insert(combatants.map((c) => buildCombatantRow(c, activeCampaignId, session.id)));
 
-      if (combRes.error || privRes.error) {
-        showToast(`Erro ao registrar combatentes: ${(combRes.error || privRes.error).message}`, 'error');
+      if (combRes.error) {
+        await supabase.from('combat_sessions').update({ status: 'ended', updated_by: user.id }).eq('id', session.id);
+        showToast(`Erro ao registrar combatentes: ${combRes.error.message}`, 'error');
+        return;
+      }
+
+      const privRes = await supabase
+        .from('combatant_private_state')
+        .insert(combatants.map((c) => buildPrivateStateRow(c, activeCampaignId)));
+
+      if (privRes.error) {
+        await supabase.from('combat_sessions').update({ status: 'ended', updated_by: user.id }).eq('id', session.id);
+        showToast(`Erro ao registrar estado dos combatentes: ${privRes.error.message}`, 'error');
         return;
       }
 
@@ -834,6 +844,45 @@ export function CombatProvider({ children }) {
 
     setCombat({ ...combat, round: nextRound, turnIndex: nextIndex, combatants });
   }, [combat, showToast, addFeedEvent, addDiceLog]);
+
+  const endMyTurn = useCallback(async () => {
+    if (!combat.active || combat.combatants.length === 0) return;
+    const activeCombatant = combat.combatants[combat.turnIndex];
+    if (!activeCombatant || !user?.id || activeCombatant.ownerProfileId !== user.id) {
+      showToast('Apenas no seu próprio turno você pode encerrar a ação.', 'error');
+      return;
+    }
+
+    if (!useRemoteStorage) {
+      nextTurn();
+      return;
+    }
+
+    if (!activeCampaignId) return;
+    let nextIndex = combat.turnIndex + 1;
+    let nextRound = combat.round;
+    if (nextIndex >= combat.combatants.length) {
+      nextIndex = 0;
+      nextRound += 1;
+    }
+
+    const { error } = await supabase.rpc('end_player_turn', {
+      target_campaign_id: activeCampaignId,
+      target_combatant_id: activeCombatant.combatantId || activeCombatant.instanceId,
+      expected_turn_index: combat.turnIndex,
+      next_round: nextRound,
+      next_turn_index: nextIndex,
+    });
+
+    if (error) {
+      showToast(`Erro ao encerrar turno: ${error.message}`, 'error');
+      return;
+    }
+
+    skipNextRemoteSyncRef.current = true;
+    setCombat((prev) => ({ ...prev, round: nextRound, turnIndex: nextIndex }));
+    showToast(`Turno de ${activeCombatant.name} encerrado.`);
+  }, [activeCampaignId, combat.active, combat.combatants, combat.round, combat.turnIndex, nextTurn, showToast, useRemoteStorage, user?.id]);
 
   const prevTurn = useCallback(() => {
     if (!combat.active || combat.combatants.length === 0) return;
@@ -2435,6 +2484,7 @@ export function CombatProvider({ children }) {
         endCombat,
         nextTurn,
         prevTurn,
+        endMyTurn,
         alterHp,
         setHpDirect,
         alterResource,

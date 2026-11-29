@@ -310,6 +310,67 @@ begin
 end;
 $$;
 
+create or replace function public.end_player_turn(
+  target_campaign_id uuid,
+  target_combatant_id text,
+  expected_turn_index integer,
+  next_round integer,
+  next_turn_index integer
+)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  active_session public.combat_sessions%rowtype;
+begin
+  if auth.uid() is null then
+    raise exception 'Authentication required.';
+  end if;
+
+  if not public.is_campaign_member(target_campaign_id) then
+    raise exception 'Você não faz parte desta campanha.';
+  end if;
+
+  select *
+    into active_session
+    from public.combat_sessions
+   where campaign_id = target_campaign_id
+     and status = 'active'
+   for update;
+
+  if not found then
+    raise exception 'Nenhum combate ativo nesta campanha.';
+  end if;
+
+  if active_session.turn_index <> expected_turn_index then
+    raise exception 'O turno atual já foi alterado.';
+  end if;
+
+  if not exists (
+    select 1
+    from public.combatants
+    where id = target_combatant_id
+      and combat_id = active_session.id
+      and campaign_id = target_campaign_id
+      and owner_user_id = auth.uid()
+  ) then
+    raise exception 'Apenas o dono deste personagem pode encerrar o turno.';
+  end if;
+
+  if next_turn_index < 0 or next_round < active_session.round or next_round > active_session.round + 1 then
+    raise exception 'Índice de turno ou rodada inválido.';
+  end if;
+
+  update public.combat_sessions
+     set round = next_round,
+         turn_index = next_turn_index,
+         updated_by = auth.uid()
+   where id = active_session.id;
+end;
+$$;
+
 alter table public.profiles enable row level security;
 alter table public.campaigns enable row level security;
 alter table public.campaign_members enable row level security;
@@ -483,12 +544,14 @@ revoke all on function public.is_campaign_master(uuid) from public, anon;
 revoke all on function public.shares_campaign_with(uuid) from public, anon;
 revoke all on function public.is_combatant_owner(text, uuid) from public, anon;
 revoke all on function public.join_campaign(uuid) from public, anon;
+revoke all on function public.end_player_turn(uuid, text, integer, integer, integer) from public, anon;
 
 grant execute on function public.is_campaign_member(uuid, uuid) to authenticated;
 grant execute on function public.is_campaign_master(uuid) to authenticated;
 grant execute on function public.shares_campaign_with(uuid) to authenticated;
 grant execute on function public.is_combatant_owner(text, uuid) to authenticated;
 grant execute on function public.join_campaign(uuid) to authenticated;
+grant execute on function public.end_player_turn(uuid, text, integer, integer, integer) to authenticated;
 
 do $$
 begin
