@@ -362,8 +362,10 @@ export function CombatProvider({ children }) {
 
     if (!user || !activeCampaignId) return undefined;
     const scheduleReload = () => {
+      if (isMaster && syncTimerRef.current) return;
       if (reloadTimerRef.current) window.clearTimeout(reloadTimerRef.current);
       reloadTimerRef.current = window.setTimeout(() => {
+        if (isMaster && syncTimerRef.current) return;
         loadCombatFromSupabase();
       }, 150);
     };
@@ -379,7 +381,7 @@ export function CombatProvider({ children }) {
       if (reloadTimerRef.current) window.clearTimeout(reloadTimerRef.current);
       supabase.removeChannel(channel);
     };
-  }, [activeCampaignId, loadCombatFromSupabase, useRemoteStorage, user]);
+  }, [activeCampaignId, isMaster, loadCombatFromSupabase, useRemoteStorage, user]);
 
   // Persiste estado de combate (localStorage no modo offline ou Supabase para o Mestre)
   useEffect(() => {
@@ -1282,6 +1284,32 @@ export function CombatProvider({ children }) {
       detail: `${!wasPresent ? 'Recebeu' : 'Removeu'} a condição **${condName}**${!wasPresent && updated.conditionDurations?.[normalizeCondition(condName)] ? ` por ${updated.conditionDurations[normalizeCondition(condName)]} rodada(s)` : ''}.`
     });
   }, [combat.combatants, addFeedEvent, showToast]);
+
+  const toggleActiveEffect = useCallback((instanceId, effect) => {
+    const target = combat.combatants.find((item) => item.instanceId === instanceId);
+    if (!target || !effect?.id) return;
+    const current = Array.isArray(target.activeEffects) ? target.activeEffects : [];
+    const exists = current.some((item) => item.id === effect.id);
+    const nextEffects = exists
+      ? current.filter((item) => item.id !== effect.id)
+      : [...current, effect];
+
+    setCombat((prev) => ({
+      ...prev,
+      combatants: prev.combatants.map((item) => item.instanceId === instanceId
+        ? { ...item, activeEffects: nextEffects }
+        : item),
+    }));
+    addFeedEvent({
+      type: 'condition',
+      title: `Efeito: ${target.name}`,
+      badge: effect.name,
+      badgeColor: effect.isNegative
+        ? 'bg-red-950 text-red-300 border-red-800'
+        : 'bg-emerald-950 text-emerald-300 border-emerald-800',
+      detail: `${!exists ? 'Recebeu' : 'Removeu'} o efeito **${effect.name}**.`,
+    });
+  }, [combat.combatants, addFeedEvent]);
 
   const applyCondition = useCallback((instanceId, condName) => {
     const target = combat.combatants.find((item) => item.instanceId === instanceId);
@@ -2491,6 +2519,7 @@ export function CombatProvider({ children }) {
         setResourceDirect,
         updateCombatantInit,
         toggleCondition,
+        toggleActiveEffect,
         stabilizeCombatant,
         calmCombatant,
         calmMadness,

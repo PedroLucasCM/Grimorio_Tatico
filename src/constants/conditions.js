@@ -46,6 +46,59 @@ export function getCanonicalConditionName(name) {
   return ALL_CONDITIONS.find((condition) => normalizeConditionName(condition.name) === normalized)?.name || name;
 }
 
+export const POSITIVE_EFFECTS = [
+  {
+    id: "bencao-defesa",
+    name: "Proteção (+2 DEF)",
+    description: "Concede +2 na Defesa (CA) do alvo.",
+    defenseBonus: 2,
+    isNegative: false,
+  },
+  {
+    id: "furia-dano",
+    name: "Fúria (+2 Dano)",
+    description: "Concede +2 de bônus em rolagens de dano.",
+    damageBonus: 2,
+    isNegative: false,
+  },
+  {
+    id: "pele-ferro",
+    name: "Pele de Ferro (+2 RD)",
+    description: "Concede +2 de Resistência Física contra dano.",
+    physicalResistance: 2,
+    isNegative: false,
+  },
+  {
+    id: "manto-sombras",
+    name: "Manto Sombrio (+2 Furt.)",
+    description: "Concede +2 em testes de Furtividade.",
+    stealthBonus: 2,
+    isNegative: false,
+  },
+  {
+    id: "bencao-guerra",
+    name: "Bênção de Guerra (+1 DEF/+1 Dano)",
+    description: "Concede +1 na Defesa e +1 no Dano.",
+    defenseBonus: 1,
+    damageBonus: 1,
+    isNegative: false,
+  },
+  {
+    id: "fonte-defesa",
+    name: "Fonte de Defesa (+2 DEF)",
+    description: "+2 na Defesa (CA) até o fim da cena.",
+    defenseBonus: 2,
+    isNegative: false,
+  },
+  {
+    id: "fonte-forca",
+    name: "Fonte de Força (+2 Dano)",
+    description: "+2 em dano corpo a corpo até o fim da cena.",
+    meleeDamageBonus: 2,
+    isNegative: false,
+  },
+];
+
 export function getConditionColor(name) {
   const normalized = normalizeConditionName(name);
   const match = ALL_CONDITIONS.find((condition) => normalizeConditionName(condition.name) === normalized);

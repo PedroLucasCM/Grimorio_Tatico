@@ -241,6 +241,40 @@ export function CharacterProvider({ children }) {
     }
   }, [scheduleCharacterUpdate]);
 
+  const toggleCharacterCondition = useCallback((id, condName) => {
+    let updatedCharacter = null;
+    setCharacters(prev => prev.map(character => {
+      if (character.id !== id) return character;
+      const current = Array.isArray(character.conditions) ? character.conditions : [];
+      const exists = current.some((c) => c.toLowerCase() === condName.toLowerCase());
+      const nextConditions = exists
+        ? current.filter((c) => c.toLowerCase() !== condName.toLowerCase())
+        : [...current, condName];
+      updatedCharacter = { ...character, conditions: nextConditions };
+      return updatedCharacter;
+    }));
+    if (updatedCharacter) {
+      scheduleCharacterUpdate(updatedCharacter);
+    }
+  }, [scheduleCharacterUpdate]);
+
+  const toggleCharacterEffect = useCallback((id, effect) => {
+    let updatedCharacter = null;
+    setCharacters(prev => prev.map(character => {
+      if (character.id !== id) return character;
+      const current = Array.isArray(character.activeEffects) ? character.activeEffects : [];
+      const exists = current.some((e) => e.id === effect.id);
+      const nextEffects = exists
+        ? current.filter((e) => e.id !== effect.id)
+        : [...current, effect];
+      updatedCharacter = { ...character, activeEffects: nextEffects };
+      return updatedCharacter;
+    }));
+    if (updatedCharacter) {
+      scheduleCharacterUpdate(updatedCharacter);
+    }
+  }, [scheduleCharacterUpdate]);
+
   const updateCombatantEffects = useCallback((combatants) => {
     if (!Array.isArray(combatants)) return;
 
@@ -564,6 +598,8 @@ export function CharacterProvider({ children }) {
         closeModal,
         closeViewModal,
         updateCharacterStats,
+        toggleCharacterCondition,
+        toggleCharacterEffect,
         updateCombatantEffects,
         saveCharacter,
         duplicateCharacter,

@@ -14,6 +14,7 @@ import CharacterList from './components/characters/CharacterList.jsx';
 import CombatView from './components/combat/CombatView.jsx';
 import DiceRoller from './components/dice/DiceRoller.jsx';
 import EventFeed from './components/feed/EventFeed.jsx';
+import MasterEffectsButton from './components/common/MasterEffectsButton.jsx';
 
 function MainLayout() {
   const [activeTab, setActiveTab] = useState('chars');
@@ -98,6 +99,9 @@ function MainLayout() {
       <footer className="border-t border-zinc-800 bg-zinc-950 py-4 text-center text-xs text-zinc-500">
         <p>Grimório Tático - Adaptado para o Sistema de RPG &copy; Ecos de Gaia</p>
       </footer>
+
+      {/* Floating Master Effects Widget */}
+      {isMaster && <MasterEffectsButton />}
 
       {/* Floating Event Feed Widget */}
       <EventFeed />
