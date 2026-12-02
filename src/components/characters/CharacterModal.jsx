@@ -253,6 +253,7 @@ export default function CharacterModal() {
   }, [currentProfile?.id, editingCharacter, isMaster, isModalOpen]);
 
   if (!isModalOpen) return null;
+  const isMonster = formData.type === "Monstro";
 
   const handleAvatarChange = async (event) => {
     const file = event.target.files?.[0];
@@ -481,7 +482,15 @@ export default function CharacterModal() {
 
   // --- HABILIDADES ---
   const handleAddSpell = (spell = { name: "", spellType: "damage", hitBonus: 0, dice: "1d20", baseDamage: 0, cost: 1, condition: "" }) => {
-    setFormData((prev) => ({ ...prev, spells: [...prev.spells, spell] }));
+    setFormData((prev) => ({
+      ...prev,
+      spells: [
+        ...prev.spells,
+        prev.type === "Monstro"
+          ? { ...spell, cost: 0, dice: spell.dice || "1d6" }
+          : spell,
+      ],
+    }));
   };
 
   const handleSpellChange = (idx, field, value) => {
@@ -666,7 +675,22 @@ export default function CharacterModal() {
                 <label className="block text-[11px] font-semibold text-zinc-400 mb-1">Tipo de Ficha</label>
                 <select
                   value={formData.type}
-                  onChange={(e) => setFormData({ ...formData, type: e.target.value })}
+                  onChange={(e) => {
+                    const type = e.target.value;
+                    setFormData((previous) => type === "Monstro"
+                      ? {
+                          ...previous,
+                          type,
+                          hpMax: previous.hpMax || 10,
+                          resourceMax: 0,
+                          defense: previous.defense || 10,
+                          movement: previous.movement || 6,
+                          initBonus: previous.initBonus || 0,
+                          trainedSkills: [],
+                          consumables: [],
+                        }
+                      : { ...previous, type });
+                  }}
                   className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-sm text-zinc-200 focus:border-red-600 focus:outline-none"
                 >
                   <option value="Jogador">Jogador (PJ)</option>
@@ -694,6 +718,8 @@ export default function CharacterModal() {
                 </div>
               )}
 
+              {!isMonster && (
+              <>
               {/* Raça */}
               <div>
                 <label className="block text-[11px] font-semibold text-zinc-400 mb-1">Raça de Gaia</label>
@@ -744,9 +770,12 @@ export default function CharacterModal() {
                   )}
                 </div>
               )}
+              </>
+              )}
 
             </div>
 
+            {!isMonster && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               {/* Divindade */}
               <div>
@@ -790,8 +819,10 @@ export default function CharacterModal() {
                 )}
               </div>
             </div>
+            )}
 
             {/* Informações da Raça e Divindade selecionadas */}
+            {!isMonster && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] pt-1">
               {selectedRaceObj && (
                 <div className="bg-zinc-900/70 p-2.5 rounded-lg border border-zinc-800/80">
@@ -822,9 +853,11 @@ export default function CharacterModal() {
                 </div>
               )}
             </div>
+            )}
           </div>
 
           {/* 2. ATRIBUTOS PRINCIPAIS & DISTRIBUIÇÃO DE PONTOS */}
+          {!isMonster && (
           <div className="bg-zinc-950/60 p-4 rounded-xl border border-zinc-800 space-y-3">
             <div className="flex flex-wrap justify-between items-center gap-2">
               <div>
@@ -954,8 +987,10 @@ export default function CharacterModal() {
               })}
             </div>
           </div>
+          )}
 
           {/* 2.1 PERÍCIAS TREINADAS DE GAIA (+5 BÔNUS) */}
+          {!isMonster && (
           <div className="bg-zinc-950/60 p-4 rounded-xl border border-zinc-800 space-y-3">
             <div className="flex flex-wrap justify-between items-center gap-2">
               <div>
@@ -1023,8 +1058,60 @@ export default function CharacterModal() {
               })}
             </div>
           </div>
+          )}
 
           {/* 3. ESTATÍSTICAS DERIVADAS & COMBATE (ALINHAMENTO 100% CORRIGIDO) */}
+          {isMonster ? (
+          <div className="bg-zinc-950/60 p-4 rounded-xl border border-amber-900/40 space-y-4">
+            <span className="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+              <i className="fa-solid fa-dragon"></i> Criação rápida do monstro
+            </span>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+              {[
+                ["for", "FOR"],
+                ["agi", "AGI"],
+                ["int", "INT"],
+                ["vig", "VIG"],
+                ["pre", "PRE"],
+              ].map(([key, label]) => (
+                <label key={key} className="text-center">
+                  <span className="block text-[10px] font-bold text-zinc-400 mb-1">{label}</span>
+                  <input
+                    type="number"
+                    min="-1"
+                    max="10"
+                    value={formData.attributes?.[key] ?? 1}
+                    onChange={(e) => setFormData((previous) => ({
+                      ...previous,
+                      attributes: { ...previous.attributes, [key]: parseInt(e.target.value) || 0 },
+                      baseAttributes: { ...previous.baseAttributes, [key]: parseInt(e.target.value) || 0 },
+                    }))}
+                    className="w-full bg-zinc-900 border border-zinc-800 rounded-lg py-2 text-center text-lg font-black text-amber-300 focus:border-amber-600 focus:outline-none"
+                  />
+                </label>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {[
+                ["hpMax", "PV máximo", "text-emerald-400"],
+                ["defense", "Defesa", "text-blue-400"],
+                ["initBonus", "Iniciativa", "text-amber-400"],
+                ["movement", "Deslocamento", "text-cyan-400"],
+              ].map(([key, label, colorClass]) => (
+                <label key={key}>
+                  <span className={`block text-[10px] font-bold mb-1 ${colorClass}`}>{label}</span>
+                  <input
+                    type="number"
+                    min={key === "hpMax" || key === "defense" ? "1" : "0"}
+                    value={formData[key]}
+                    onChange={(e) => setFormData((previous) => ({ ...previous, [key]: parseInt(e.target.value) || 0 }))}
+                    className={`w-full bg-zinc-900 border border-zinc-800 rounded-lg py-2 text-center text-lg font-black ${colorClass} focus:outline-none`}
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+          ) : (
           <div className="bg-zinc-950/60 p-4 rounded-xl border border-zinc-800 space-y-3">
             <div className="flex flex-wrap justify-between items-center gap-2">
               <span className="text-xs font-bold text-red-400 uppercase tracking-wider flex items-center gap-1.5">
@@ -1163,6 +1250,7 @@ export default function CharacterModal() {
               </div>
             </div>
           </div>
+          )}
 
           {/* 4. ARMAS & ATAQUES */}
           <div className="bg-zinc-950/60 p-4 rounded-xl border border-zinc-800 space-y-3">
@@ -1265,12 +1353,14 @@ export default function CharacterModal() {
           </div>
 
           {/* 5. Habilidades & Magias */}
-          <div className="bg-zinc-950/60 p-4 rounded-xl border border-purple-950/40 space-y-3">
+          <div className={`bg-zinc-950/60 p-4 rounded-xl space-y-3 ${isMonster ? "border border-amber-950/40" : "border border-purple-950/40"}`}>
             <div className="flex flex-wrap justify-between items-center gap-2">
-              <span className="text-xs font-bold text-purple-400 uppercase tracking-wider flex items-center gap-1.5">
-                <i className="fa-solid fa-wand-magic-sparkles"></i> 5. Habilidades & Magias
+              <span className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 ${isMonster ? "text-amber-400" : "text-purple-400"}`}>
+                <i className={`fa-solid ${isMonster ? "fa-bolt" : "fa-wand-magic-sparkles"}`}></i>
+                {isMonster ? "5. Habilidades do Monstro" : "5. Habilidades & Magias"}
               </span>
               <div className="flex items-center gap-2">
+                {!isMonster && (
                 <select
                   onChange={(e) => {
                     if (!e.target.value) return;
@@ -1297,10 +1387,17 @@ export default function CharacterModal() {
                     </option>
                   ))}
                 </select>
+                )}
                 <button
                   type="button"
-                  onClick={() => handleAddSpell()}
-                  className="text-xs bg-purple-950 hover:bg-purple-900 text-purple-300 border border-purple-800/60 font-bold px-2.5 py-1 rounded-lg transition"
+                  onClick={() => handleAddSpell(isMonster
+                    ? { name: "", spellType: "damage", hitBonus: 0, dice: "1d6", baseDamage: 0, cost: 0, condition: "" }
+                    : undefined)}
+                  className={`text-xs font-bold px-2.5 py-1 rounded-lg transition ${
+                    isMonster
+                      ? "bg-amber-950 hover:bg-amber-900 text-amber-300 border border-amber-800/60"
+                      : "bg-purple-950 hover:bg-purple-900 text-purple-300 border border-purple-800/60"
+                  }`}
                 >
                   <i className="fa-solid fa-plus me-1"></i> Nova Habilidade
                 </button>
@@ -1319,6 +1416,7 @@ export default function CharacterModal() {
                       className="w-full bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-zinc-200"
                     />
                   </div>
+                  {!isMonster && (
                   <div className="w-20">
                     <input
                       type="number"
@@ -1330,6 +1428,7 @@ export default function CharacterModal() {
                       title="Custo em Pontos de Foco (PF)"
                     />
                   </div>
+                  )}
                   <div className="w-24">
                     <input
                       type="text"
@@ -1364,6 +1463,7 @@ export default function CharacterModal() {
           </div>
 
           {/* 6. ITENS CONSUMÍVEIS */}
+          {!isMonster && (
           <div className="bg-zinc-950/60 p-4 rounded-xl border border-emerald-950/40 space-y-3">
             <div className="flex flex-wrap justify-between items-center gap-2">
               <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
@@ -1461,8 +1561,10 @@ export default function CharacterModal() {
             </div>
           </div>
 
+          )}
           {/* 7. PASSIVAS & NOTAS */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {!isMonster && (
+          <div className={`grid grid-cols-1 gap-4 ${isMonster ? "" : "md:grid-cols-2"}`}>
             <div>
               <div className="flex justify-between items-center mb-1">
                 <label className="block text-xs font-semibold text-zinc-300">
@@ -1510,6 +1612,7 @@ export default function CharacterModal() {
               ></textarea>
             </div>
           </div>
+          )}
 
           {/* Botões do Rodapé */}
           <div className="flex justify-end space-x-2 pt-4 border-t border-zinc-800 shrink-0">
