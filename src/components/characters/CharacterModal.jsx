@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { useCharacters } from "../../context/CharacterContext.jsx";
 import { useToast } from "../../context/ToastContext.jsx";
 import { useProfiles } from "../../context/ProfileContext.jsx";
+import { MONSTER_PRESETS } from "../../constants/presets.js";
 import {
   ECOS_RACES,
   ECOS_CLASSES,
@@ -436,6 +437,43 @@ export default function CharacterModal() {
   // Forçar recálculo
   const handleForceRecalculate = () => {
     setFormData((prev) => applyAutoCalculations({ ...prev, autoCalculate: true }));
+  };
+
+  const handleMonsterPreset = (presetId) => {
+    if (!presetId) return;
+    const preset = MONSTER_PRESETS.find((item) => item.id === presetId);
+    if (!preset) return;
+
+    setFormData((previous) => ({
+      ...previous,
+      type: "Monstro",
+      name: previous.name || preset.name,
+      race: "Humano",
+      humanBonusAttr: "for",
+      characterClass: "Combatente",
+      lineage: "",
+      god: "nenhum",
+      armor: "none",
+      armorRulesVersion: 2,
+      description: preset.description,
+      hpMax: preset.hpMax,
+      resourceMax: 0,
+      humanityMax: 20,
+      defense: preset.defense,
+      movement: preset.movement,
+      initBonus: preset.initBonus,
+      baseAttributes: preset.attributes,
+      attributes: preset.attributes,
+      trainedSkills: [],
+      weapons: preset.weapons.map((weapon) => ({ ...weapon })),
+      spells: preset.spells.map((spell) => ({ ...spell, cost: 0 })),
+      consumables: [],
+      activeEffects: [],
+      skills: preset.skills,
+      passiveEffects: [],
+      notes: preset.notes,
+      autoCalculate: false,
+    }));
   };
 
   // Alternar perícia treinada
@@ -1066,6 +1104,27 @@ export default function CharacterModal() {
             <span className="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
               <i className="fa-solid fa-dragon"></i> Criação rápida do monstro
             </span>
+            <div className="flex items-center gap-3">
+              <label htmlFor="monster-preset" className="text-[11px] font-semibold text-zinc-400">
+                Ficha básica
+              </label>
+              <select
+                id="monster-preset"
+                defaultValue=""
+                onChange={(event) => {
+                  handleMonsterPreset(event.target.value);
+                  event.target.value = "";
+                }}
+                className="flex-1 max-w-md rounded-lg border border-amber-900/60 bg-zinc-900 px-3 py-2 text-xs text-amber-300 focus:border-amber-600 focus:outline-none"
+              >
+                <option value="">Selecionar modelo de zumbi...</option>
+                {MONSTER_PRESETS.map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {preset.name}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
               {[
                 ["for", "FOR"],

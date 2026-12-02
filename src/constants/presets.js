@@ -459,6 +459,99 @@ export const SPELL_PRESETS = [
   },
 ];
 
+export const MONSTER_PRESETS = [
+  {
+    id: "zumbi-comum",
+    name: "Zumbi Comum",
+    description: "Cadáver reanimado, lento e resistente. Ataca em grupos e não demonstra medo.",
+    attributes: { for: 1, agi: 0, int: -1, vig: 2, pre: 0 },
+    hpMax: 16,
+    defense: 10,
+    movement: 5,
+    initBonus: 0,
+    weapons: [
+      { name: "Golpe Decompondo", hitBonus: 0, dice: "1d6", baseDamage: 0, type: "contundente", attr: "FOR", skill: "Luta" },
+    ],
+    spells: [
+      { name: "Mordida Contagiosa", spellType: "damage", hitBonus: 0, dice: "1d4", baseDamage: 0, cost: 0, condition: "Sangramento" },
+    ],
+    skills: "Lenta, porém persistente.",
+    notes: "Mortos-vivos comuns tendem a atacar a criatura viva mais próxima.",
+  },
+  {
+    id: "zumbi-corredor",
+    name: "Zumbi Corredor",
+    description: "Infectado ágil que prefere perseguições curtas e ataques surpreendentes.",
+    attributes: { for: 1, agi: 3, int: -1, vig: 1, pre: 0 },
+    hpMax: 14,
+    defense: 12,
+    movement: 8,
+    initBonus: 3,
+    weapons: [
+      { name: "Arranhão Frenético", hitBonus: 1, dice: "1d6", baseDamage: 0, type: "cortante", attr: "AGI", skill: "Luta" },
+    ],
+    spells: [
+      { name: "Investida Infectada", spellType: "damage", hitBonus: 1, dice: "1d8", baseDamage: 0, cost: 0, condition: "Sangramento" },
+    ],
+    skills: "Corre em linha reta até o alvo. Recebe +1 em ataque ao iniciar a rodada a até 6m.",
+    notes: "Alta mobilidade, mas baixa resistência.",
+  },
+  {
+    id: "zumbi-esporento",
+    name: "Zumbi Esporento",
+    description: "Cadáver tomado por fungos tóxicos que espalha esporos ao sofrer dano.",
+    attributes: { for: 1, agi: 0, int: -1, vig: 3, pre: 1 },
+    hpMax: 20,
+    defense: 10,
+    movement: 5,
+    initBonus: 0,
+    weapons: [
+      { name: "Golpe Fúngico", hitBonus: 0, dice: "1d6", baseDamage: 0, type: "contundente", attr: "FOR", skill: "Luta" },
+    ],
+    spells: [
+      { name: "Nuvem de Esporos", spellType: "damage", hitBonus: 0, dice: "1d6", baseDamage: 0, cost: 0, condition: "Veneno" },
+    ],
+    skills: "Ao ser derrotado, criaturas adjacentes fazem resistência de Vigor ou ficam Envenenadas.",
+    notes: "Evite combater vários por perto.",
+  },
+  {
+    id: "zumbi-bruto",
+    name: "Zumbi Bruto",
+    description: "Zumbi enorme e mutante, lento, forte e difícil de derrubar.",
+    attributes: { for: 4, agi: -1, int: -2, vig: 4, pre: 0 },
+    hpMax: 34,
+    defense: 12,
+    movement: 4,
+    initBonus: -1,
+    weapons: [
+      { name: "Muralha Carnificada", hitBonus: 1, dice: "1d10", baseDamage: 2, type: "contundente", attr: "FOR", skill: "Luta" },
+    ],
+    spells: [
+      { name: "Pisada Tremenda", spellType: "damage", hitBonus: 1, dice: "1d8", baseDamage: 0, cost: 0, condition: "Atordoamento" },
+    ],
+    skills: "Resistência 2 contra dano físico.",
+    notes: "Lacaios à frente podem ser empurrados por impacto.",
+  },
+  {
+    id: "zumbi-cavaleiro",
+    name: "Zumbi Blindado",
+    description: "Soldado morto-vivo que conserva parte de sua antiga armadura e disciplina.",
+    attributes: { for: 3, agi: 0, int: 0, vig: 3, pre: 1 },
+    hpMax: 24,
+    defense: 15,
+    movement: 5,
+    initBonus: 1,
+    weapons: [
+      { name: "Espada Enferrujada", hitBonus: 1, dice: "1d8", baseDamage: 0, type: "cortante", attr: "FOR", skill: "Luta" },
+    ],
+    spells: [
+      { name: "Guarda Morta", spellType: "buff", hitBonus: 0, dice: "+2 DEF", baseDamage: 0, cost: 0, condition: "" },
+    ],
+    skills: "Defesa disciplinada: pode usar reação para reduzir o próximo dano recebido em 3.",
+    notes: "Romper a armadura reduz sua Defesa para 12.",
+  },
+];
+
 export const CONSUMABLE_PRESETS = [
   {
     id: "primeiros-socorros",
