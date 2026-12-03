@@ -84,7 +84,12 @@ export default function CombatantCard({ combatant, isActive }) {
   const canOpenCharacterSheet = visibleCharacters.some((character) => character.id === combatant.id);
   const passiveEffects = Array.isArray(combatant.passiveEffects)
     ? combatant.passiveEffects
-    : buildPermanentPassiveEffects(combatant.race, combatant.characterClass, combatant.lineage, combatant.god);
+    : buildPermanentPassiveEffects(
+        combatant.race,
+        combatant.type === 'Monstro' ? '' : combatant.characterClass,
+        combatant.lineage,
+        combatant.god
+      );
   const openCombatantSheet = () => {
     const character = visibleCharacters.find((item) => item.id === combatant.id);
     if (character) openViewModal({ ...character, ...combatant });

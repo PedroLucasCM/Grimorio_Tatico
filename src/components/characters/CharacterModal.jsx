@@ -121,7 +121,8 @@ export default function CharacterModal() {
   // Carrega ou reseta os dados do formulário
   useEffect(() => {
     if (editingCharacter) {
-      const race = editingCharacter.race || "Humano";
+      const isEditingMonster = editingCharacter.type === "Monstro";
+      const race = editingCharacter.race || (isEditingMonster ? "" : "Humano");
       const humanBonus = editingCharacter.humanBonusAttr || "for";
 
       // Se personagem já tem baseAttributes salva, usa diretamente; caso contrário deduz dos atributos finais
@@ -147,7 +148,7 @@ export default function CharacterModal() {
       );
 
       const finalAttrs = calculateFinalAttributes(baseAttrs, race, humanBonus);
-      const characterClass = editingCharacter.characterClass || "Combatente";
+      const characterClass = isEditingMonster ? "" : editingCharacter.characterClass || "Combatente";
       const armorStats = getArmorAdjustedStats({
         ...editingCharacter,
         race,
@@ -382,6 +383,10 @@ export default function CharacterModal() {
   // Seleção de Raça
   const handleRaceChange = (raceId) => {
     setFormData((prev) => {
+      if (prev.type === "Monstro") {
+        return { ...prev, race: raceId };
+      }
+
       const nextAttrs = calculateFinalAttributes(prev.baseAttributes, raceId, prev.humanBonusAttr);
       const next = {
         ...prev,
@@ -450,9 +455,8 @@ export default function CharacterModal() {
       ...previous,
       type: "Monstro",
       name: previous.name || preset.name,
-      race: "Humano",
-      humanBonusAttr: "for",
-      characterClass: "Combatente",
+      race: previous.race,
+      characterClass: "",
       lineage: "",
       god: "nenhum",
       armor: "none",
@@ -653,7 +657,7 @@ export default function CharacterModal() {
           {/* 1. IDENTIFICAÇÃO & PILARES DO LIVRO */}
           <div className="bg-zinc-950/60 p-4 rounded-xl border border-zinc-800 space-y-4">
             <span className="block text-xs font-bold text-red-400 uppercase tracking-wider flex items-center gap-1.5">
-              <i className="fa-solid fa-id-card"></i> 1. Identidade, Raça & Classe
+              <i className="fa-solid fa-id-card"></i> 1. {isMonster ? "Identidade & Raça" : "Identidade, Raça & Classe"}
             </span>
 
             <div className="flex flex-wrap items-center gap-3 rounded-lg border border-zinc-800 bg-zinc-900/60 p-3">
@@ -721,6 +725,9 @@ export default function CharacterModal() {
                       ? {
                           ...previous,
                           type,
+                          race: "",
+                          characterClass: "",
+                          lineage: "",
                           hpMax: previous.hpMax || 10,
                           resourceMax: 0,
                           defense: previous.defense || 10,
@@ -729,7 +736,12 @@ export default function CharacterModal() {
                           trainedSkills: [],
                           consumables: [],
                         }
-                      : { ...previous, type });
+                      : {
+                          ...previous,
+                          type,
+                          race: previous.race || "Humano",
+                          characterClass: previous.characterClass || "Combatente",
+                        });
                   }}
                   className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-sm text-zinc-200 focus:border-red-600 focus:outline-none"
                 >
@@ -758,16 +770,17 @@ export default function CharacterModal() {
                 </div>
               )}
 
-              {!isMonster && (
-              <>
               {/* Raça */}
               <div>
-                <label className="block text-[11px] font-semibold text-zinc-400 mb-1">Raça de Gaia</label>
+                <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
+                  {isMonster ? "Raça do Monstro" : "Raça de Gaia"}
+                </label>
                 <select
-                  value={formData.race}
+                  value={formData.race || ""}
                   onChange={(e) => handleRaceChange(e.target.value)}
                   className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-sm text-amber-300 font-semibold focus:border-red-600 focus:outline-none"
                 >
+                  {isMonster && <option value="">Sem raça</option>}
                   {ECOS_RACES.map((r) => (
                     <option key={r.id} value={r.id}>
                       {r.name} ({r.bonusDescription})
@@ -776,6 +789,8 @@ export default function CharacterModal() {
                 </select>
               </div>
 
+              {!isMonster && (
+              <>
               {/* Classe */}
               <div>
                 <label className="block text-[11px] font-semibold text-zinc-400 mb-1">Classe Base</label>

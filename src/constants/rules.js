@@ -1144,13 +1144,14 @@ export function calculateEcosMovement(agi = 0, raceId = "", bonus = 0, armorId =
 export function getArmorAdjustedStats(character) {
   const attributes = character.attributes || {};
   const agility = attributes.agi ?? attributes.des ?? 0;
+  const characterClass = character.type === "Monstro" ? "" : character.characterClass;
   const armor = ECOS_ARMORS.find((item) => item.id === character.armor);
   const armorId = armor?.id || "none";
   const calculatedDefense = calculateEcosDefense(
     armor?.bonusCa || 0,
     agility,
     character.race,
-    character.characterClass,
+    characterClass,
     0,
     armorId,
     attributes
@@ -1158,7 +1159,7 @@ export function getArmorAdjustedStats(character) {
   const previousDefenseFormula = 5
     + (armor?.bonusCa || 0)
     + agility
-    + (character.characterClass === "Combatente" ? 2 : 0)
+    + (characterClass === "Combatente" ? 2 : 0)
     + (character.race === "Argoniano" ? 2 : character.race === "Rakshasa" ? 1 : 0);
   const calculatedMovement = calculateEcosMovement(agility, character.race, 0, armorId, attributes);
   const previousMovementFormula = 6 + agility + (character.race === "Vultrani" ? 2 : 0);

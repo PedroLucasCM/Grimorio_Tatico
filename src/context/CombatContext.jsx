@@ -493,7 +493,7 @@ export function CombatProvider({ children }) {
       }
       const generatedPassiveEffects = buildPermanentPassiveEffects(
         template.race,
-        template.characterClass,
+        template.type === 'Monstro' ? '' : template.characterClass,
         template.lineage,
         template.god
       );
@@ -514,8 +514,8 @@ export function CombatProvider({ children }) {
         hasPrivateState: true,
         name: template.name,
         type: template.type,
-        race: template.race || 'Humano',
-        characterClass: template.characterClass || 'Combatente',
+        race: template.race || (template.type === 'Monstro' ? '' : 'Humano'),
+        characterClass: template.type === 'Monstro' ? '' : template.characterClass || 'Combatente',
         lineage: template.lineage || '',
         god: template.god || 'nenhum',
         hpMax: template.hpMax,
@@ -1539,7 +1539,7 @@ export function CombatProvider({ children }) {
             counterRoll.isCritSuccess
           )
         : [];
-      const counterClassBonus = target.characterClass === 'Combatente' ? 2 : 0;
+      const counterClassBonus = target.type !== 'Monstro' && target.characterClass === 'Combatente' ? 2 : 0;
       const counterDamage = Math.max(0, counterDamageRolls.reduce((sum, roll) => sum + roll, 0)
         + (counterWildShape ? 0 : (counterWeapon.baseDamage || 0) + counterClassBonus)
         + getActiveEffectValue(target, 'damageBonus')
@@ -1648,7 +1648,7 @@ export function CombatProvider({ children }) {
       }
 
       const baseDmg = weapon.baseDamage || 0;
-      const classDmgBonus = actor.characterClass === 'Combatente' ? 2 : 0; // Livro p. 9: Combatente recebe +2 no dano de ataques físicos
+      const classDmgBonus = actor.type !== 'Monstro' && actor.characterClass === 'Combatente' ? 2 : 0; // Livro p. 9: Combatente recebe +2 no dano de ataques físicos
       const effectDamageBonus = getActiveEffectValue(actor, 'damageBonus')
         + (!isRanged ? getActiveEffectValue(actor, 'meleeDamageBonus') : 0);
       let totalDamage = Math.max(0, diceSum + (wildShape ? 0 : baseDmg + classDmgBonus) + effectDamageBonus);

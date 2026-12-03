@@ -61,16 +61,14 @@ export default function CharacterCard({ character, restricted = false }) {
               </span>
               {restricted ? (
                 <span className="text-xs text-zinc-500 font-semibold">?</span>
-              ) : character.characterClass && (
+              ) : character.type !== 'Monstro' && character.characterClass && (
                 <span className="text-xs text-zinc-300 font-semibold">
                   {character.characterClass}
                 </span>
               )}
-              {character.race && (
-                <span className="text-[11px] font-semibold text-amber-400">
-                  {character.race}
-                </span>
-              )}
+              <span className="text-[11px] font-semibold text-amber-400">
+                {character.race || 'Sem raça'}
+              </span>
               {restricted ? (
                 <span className="text-[11px] font-semibold text-zinc-500">?</span>
               ) : god && god.id !== 'nenhum' && (

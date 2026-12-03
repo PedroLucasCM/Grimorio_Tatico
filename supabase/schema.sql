@@ -51,6 +51,18 @@ create table public.characters (
 create index characters_campaign_owner_idx
   on public.characters (campaign_id, owner_user_id);
 
+create table public.shared_character_cards (
+  character_id text primary key references public.characters (id) on delete cascade,
+  campaign_id uuid not null references public.campaigns (id) on delete cascade,
+  name text not null,
+  race text not null default ''
+);
+
+create index shared_character_cards_campaign_idx
+  on public.shared_character_cards (campaign_id);
+
+alter table public.shared_character_cards replica identity full;
+
 create table public.combat_sessions (
   id uuid primary key default gen_random_uuid(),
   campaign_id uuid not null references public.campaigns (id) on delete cascade,
@@ -120,6 +132,42 @@ for each row execute function public.set_updated_at();
 create trigger characters_set_updated_at
 before update on public.characters
 for each row execute function public.set_updated_at();
+
+create or replace function public.sync_shared_character_card()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if tg_op = 'DELETE' then
+    delete from public.shared_character_cards where character_id = old.id;
+    return old;
+  end if;
+
+  if new.sheet_data ->> 'showToPlayers' = 'true' then
+    insert into public.shared_character_cards (character_id, campaign_id, name, race)
+    values (
+      new.id,
+      new.campaign_id,
+      new.name,
+      coalesce(new.sheet_data ->> 'race', '')
+    )
+    on conflict (character_id) do update
+      set campaign_id = excluded.campaign_id,
+          name = excluded.name,
+          race = excluded.race;
+  else
+    delete from public.shared_character_cards where character_id = new.id;
+  end if;
+
+  return new;
+end;
+$$;
+
+create trigger characters_sync_shared_card
+after insert or update or delete on public.characters
+for each row execute function public.sync_shared_character_card();
 
 create trigger combat_sessions_set_updated_at
 before update on public.combat_sessions
@@ -376,6 +424,7 @@ alter table public.campaigns enable row level security;
 alter table public.campaign_members enable row level security;
 alter table public.campaign_invites enable row level security;
 alter table public.characters enable row level security;
+alter table public.shared_character_cards enable row level security;
 alter table public.combat_sessions enable row level security;
 alter table public.combatants enable row level security;
 alter table public.combatant_private_state enable row level security;
@@ -441,6 +490,10 @@ create policy "Masters and owners read characters"
     public.is_campaign_master(campaign_id)
     or (owner_user_id = auth.uid() and public.is_campaign_member(campaign_id))
   );
+
+create policy "Campaign members read shared character cards"
+  on public.shared_character_cards for select to authenticated
+  using (public.is_campaign_member(campaign_id));
 
 create policy "Masters assign characters and players create their own"
   on public.characters for insert to authenticated
@@ -511,6 +564,7 @@ revoke all on table
   public.campaign_members,
   public.campaign_invites,
   public.characters,
+  public.shared_character_cards,
   public.combat_sessions,
   public.combatants,
   public.combatant_private_state
@@ -530,6 +584,7 @@ grant insert (id, campaign_id, owner_user_id, name, character_type, sheet_data)
   on public.characters to authenticated;
 grant update (owner_user_id, name, character_type, sheet_data)
   on public.characters to authenticated;
+grant select on public.shared_character_cards to authenticated;
 grant select, delete on public.combat_sessions to authenticated;
 grant insert (campaign_id, status, round, turn_index) on public.combat_sessions to authenticated;
 grant update (status, round, turn_index, revision, updated_by) on public.combat_sessions to authenticated;
@@ -539,10 +594,39 @@ grant select, insert, update, delete on public.combatant_private_state to authen
 revoke all on function public.handle_new_user() from public, anon, authenticated;
 revoke all on function public.handle_new_campaign() from public, anon, authenticated;
 revoke all on function public.set_updated_at() from public, anon, authenticated;
+revoke all on function public.sync_shared_character_card() from public, anon, authenticated;
 revoke all on function public.is_campaign_member(uuid, uuid) from public, anon;
 revoke all on function public.is_campaign_master(uuid) from public, anon;
 revoke all on function public.shares_campaign_with(uuid) from public, anon;
 revoke all on function public.is_combatant_owner(text, uuid) from public, anon;
+
+insert into public.shared_character_cards (character_id, campaign_id, name, race)
+select
+  characters.id,
+  characters.campaign_id,
+  characters.name,
+  coalesce(characters.sheet_data ->> 'race', '')
+from public.characters as characters
+where characters.sheet_data ->> 'showToPlayers' = 'true'
+on conflict (character_id) do update
+  set campaign_id = excluded.campaign_id,
+      name = excluded.name,
+      race = excluded.race;
+
+do $$
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
+    and not exists (
+      select 1
+      from pg_publication_tables
+      where pubname = 'supabase_realtime'
+        and schemaname = 'public'
+        and tablename = 'shared_character_cards'
+    ) then
+    execute 'alter publication supabase_realtime add table public.shared_character_cards';
+  end if;
+end;
+$$;
 revoke all on function public.join_campaign(uuid) from public, anon;
 revoke all on function public.end_player_turn(uuid, text, integer, integer, integer) from public, anon;
 

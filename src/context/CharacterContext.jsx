@@ -98,6 +98,7 @@ export function CharacterProvider({ children }) {
     }
     return getInitialCharacters();
   });
+  const [sharedCharacterCards, setSharedCharacterCards] = useState([]);
 
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -116,13 +117,9 @@ export function CharacterProvider({ children }) {
   const sharedCharacters = useMemo(() => (
     isMaster
       ? []
-      : characters
-        .filter((character) => (
-          character.showToPlayers === true
-          && character.ownerProfileId !== currentProfile?.id
-        ))
-        .map(({ id, name, race }) => ({ id, name, race }))
-  ), [characters, currentProfile?.id, isMaster]);
+      : sharedCharacterCards
+        .filter((character) => !visibleCharacters.some((visible) => visible.id === character.id))
+  ), [isMaster, sharedCharacterCards, visibleCharacters]);
 
   // Catálogos do compêndio
   const compendiumWeapons = WEAPON_PRESETS;
@@ -150,9 +147,33 @@ export function CharacterProvider({ children }) {
     setCharacters((data || []).map(rowToCharacter));
   }, [activeCampaignId, showToast, useRemoteStorage, user]);
 
+  const reloadSharedCharacterCards = useCallback(async () => {
+    if (!useRemoteStorage || !user || !activeCampaignId || isMaster) {
+      setSharedCharacterCards([]);
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from('shared_character_cards')
+      .select('character_id, name, race')
+      .eq('campaign_id', activeCampaignId);
+
+    if (error) {
+      showToast(`Erro ao carregar cards compartilhados: ${error.message}`, 'error');
+      return;
+    }
+
+    setSharedCharacterCards((data || []).map(({ character_id, name, race }) => ({
+      id: character_id,
+      name,
+      race,
+    })));
+  }, [activeCampaignId, isMaster, showToast, useRemoteStorage, user]);
+
   useEffect(() => {
     if (!useRemoteStorage) return undefined;
     reloadCharacters();
+    reloadSharedCharacterCards();
 
     if (!user || !activeCampaignId) return undefined;
     const channel = supabase
@@ -169,12 +190,24 @@ export function CharacterProvider({ children }) {
           reloadCharacters();
         }
       )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'shared_character_cards',
+          filter: `campaign_id=eq.${activeCampaignId}`,
+        },
+        () => {
+          reloadSharedCharacterCards();
+        }
+      )
       .subscribe();
 
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [activeCampaignId, reloadCharacters, useRemoteStorage, user]);
+  }, [activeCampaignId, reloadCharacters, reloadSharedCharacterCards, useRemoteStorage, user]);
 
   useEffect(() => {
     const timers = syncTimersRef.current;

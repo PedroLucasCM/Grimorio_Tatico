@@ -19,6 +19,7 @@ As contas, campanhas e membros usam Supabase. As fichas e o combate ainda ficam 
 1. Copie `.env.example` para `.env.local` e preencha `VITE_SUPABASE_URL` e `VITE_SUPABASE_PUBLISHABLE_KEY` com os valores do projeto Supabase.
 2. Reinicie o Vite depois de salvar o arquivo de ambiente.
 3. Execute [supabase/schema.sql](./supabase/schema.sql) uma vez no SQL Editor do projeto.
+   Para projetos que já executaram o schema, execute [a migração de cards compartilhados](./supabase/migrations/20261203103800_shared_character_cards.sql) no SQL Editor.
 4. Entre no Supabase CLI, vincule este repositório ao projeto e implante a função usada para criar/editar contas de jogadores:
 
    ```powershell

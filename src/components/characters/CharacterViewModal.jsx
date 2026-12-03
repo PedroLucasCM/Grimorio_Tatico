@@ -168,9 +168,11 @@ export default function CharacterViewModal({ readOnly = false }) {
   if (!viewingCharacter) return null;
 
   const character = viewingCharacter;
+  const isMonster = character.type === 'Monstro';
   const ownerName = profiles.find((profile) => profile.id === character.ownerProfileId)?.name
     || (character.ownerProfileId ? 'Perfil removido' : 'Sem dono');
-  const characterClass = ECOS_CLASSES[character.characterClass];
+  const effectiveCharacterClass = isMonster ? '' : character.characterClass;
+  const characterClass = ECOS_CLASSES[effectiveCharacterClass];
   const race = ECOS_RACES.find((item) => item.id === character.race);
   const lineage = characterClass?.lineages?.[character.lineage];
   const god = ECOS_GODS.find((item) => item.id === character.god);
@@ -179,12 +181,12 @@ export default function CharacterViewModal({ readOnly = false }) {
   const armorRules = getArmorRules(character.armor, attributes);
   const agility = attributes.agi ?? attributes.des ?? 0;
   const armorStats = getArmorAdjustedStats(character);
-  const hpMax = character.hpMax ?? calculateEcosMaxPv(character.characterClass, attributes.vig ?? attributes.con ?? 0);
+  const hpMax = character.hpMax ?? calculateEcosMaxPv(effectiveCharacterClass, attributes.vig ?? attributes.con ?? 0);
   const hpCurrent = character.hpCurrent ?? hpMax;
-  const resourceMax = character.resourceMax ?? calculateEcosMaxPf(character.characterClass, attributes.pre ?? attributes.sab ?? 0);
+  const resourceMax = character.resourceMax ?? calculateEcosMaxPf(effectiveCharacterClass, attributes.pre ?? attributes.sab ?? 0);
   const resourceCurrent = character.resourceCurrent ?? resourceMax;
   const defense = armorStats.defense;
-  const humanityMax = character.humanityMax ?? calculateEcosHumanity(character.characterClass);
+  const humanityMax = character.humanityMax ?? calculateEcosHumanity(effectiveCharacterClass);
   const humanityCurrent = character.humanityCurrent ?? humanityMax;
   const initiative = character.initBonus ?? calculateEcosInitBonus(agility, character.race, character.god);
   const movement = armorStats.movement;
@@ -194,7 +196,7 @@ export default function CharacterViewModal({ readOnly = false }) {
   const trainedSkills = Array.isArray(character.trainedSkills) ? character.trainedSkills : [];
   const generatedPassiveEffects = buildPermanentPassiveEffects(
     character.race,
-    character.characterClass,
+    effectiveCharacterClass,
     character.lineage,
     character.god
   );
@@ -383,8 +385,10 @@ export default function CharacterViewModal({ readOnly = false }) {
           {activeTab === 'ficha' ? (
             <>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-            <InfoField label="Raça" value={race?.name || character.race} valueClassName="text-amber-300" />
-            <InfoField label="Classe" value={characterClass?.name || character.characterClass} valueClassName="text-red-300" />
+            <InfoField label="Raça" value={race?.name || character.race || (isMonster ? 'Sem raça' : '—')} valueClassName="text-amber-300" />
+            {!isMonster && (
+              <InfoField label="Classe" value={characterClass?.name || character.characterClass} valueClassName="text-red-300" />
+            )}
             <InfoField label="Linhagem" value={lineage?.name || character.lineage || "Nenhuma"} />
             <InfoField label="Atributos principais" value={lineage?.mainAttrs?.join(' / ') || '—'} />
             <InfoField label="Divindade" value={god?.name || character.god} valueClassName="text-purple-300" />
@@ -407,7 +411,7 @@ export default function CharacterViewModal({ readOnly = false }) {
                   <StatInput pool="PV" label="Atual" value={hpCurrent} onCommit={(value) => updatePoolValue('hpCurrent', 'hpMax', hpCurrent, hpMax, 'hpCurrent', value, 1)} focusClassName="focus:border-emerald-500" readOnly={readOnly} />
                   <StatInput pool="PV" label="Máx" value={hpMax} min={1} onCommit={(value) => updatePoolValue('hpCurrent', 'hpMax', hpCurrent, hpMax, 'hpMax', value, 1)} focusClassName="focus:border-emerald-500" readOnly={readOnly} />
                 </div>
-                <span className="text-[9px] text-zinc-500">{character.characterClass || 'Classe'} + VIG</span>
+                <span className="text-[9px] text-zinc-500">{isMonster ? 'PV total' : `${character.characterClass || 'Classe'} + VIG`}</span>
               </div>
               <div className="flex min-h-[122px] flex-col justify-between rounded-xl border border-zinc-800 bg-zinc-900/80 px-2 py-2 text-center transition-all duration-200 hover:-translate-y-0.5 hover:border-purple-700/70 hover:bg-purple-950/30">
                 <span className="text-[11px] font-bold text-purple-400">PF</span>
@@ -415,12 +419,14 @@ export default function CharacterViewModal({ readOnly = false }) {
                   <StatInput pool="PF" label="Atual" value={resourceCurrent} onCommit={(value) => updatePoolValue('resourceCurrent', 'resourceMax', resourceCurrent, resourceMax, 'resourceCurrent', value, 0)} focusClassName="focus:border-purple-500" readOnly={readOnly} />
                   <StatInput pool="PF" label="Máx" value={resourceMax} onCommit={(value) => updatePoolValue('resourceCurrent', 'resourceMax', resourceCurrent, resourceMax, 'resourceMax', value, 0)} focusClassName="focus:border-purple-500" readOnly={readOnly} />
                 </div>
-                <span className="text-[9px] text-zinc-500">{character.characterClass || 'Classe'} + PRE</span>
+                <span className="text-[9px] text-zinc-500">{isMonster ? 'PF total' : `${character.characterClass || 'Classe'} + PRE`}</span>
               </div>
               <div className="flex min-h-[88px] flex-col items-center justify-between rounded-xl border border-zinc-800 bg-zinc-900/80 px-2 py-2 text-center transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-700/70 hover:bg-blue-950/30">
                 <span className="text-[11px] font-bold text-blue-400">Defesa (CA)</span>
                 <span className="text-xl font-black text-blue-300">{defense}</span>
-                <span className="text-[9px] leading-tight text-zinc-500">Armadura + AGI + classe</span>
+                <span className="text-[9px] leading-tight text-zinc-500">
+                  {isMonster ? 'Armadura + AGI' : 'Armadura + AGI + classe'}
+                </span>
               </div>
               <div className="flex min-h-[122px] flex-col justify-between rounded-xl border border-zinc-800 bg-zinc-900/80 px-2 py-2 text-center transition-all duration-200 hover:-translate-y-0.5 hover:border-pink-700/70 hover:bg-pink-950/30">
                 <span className="text-[11px] font-bold text-pink-400">Humanidade</span>
