@@ -106,6 +106,7 @@ export function CharacterProvider({ children }) {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [viewingCharacter, setViewingCharacter] = useState(null);
   const syncTimersRef = useRef(new Map());
+  const sharedCharacterLoadFailedRef = useRef(false);
   const charactersRef = useRef(characters);
   charactersRef.current = characters;
 
@@ -150,6 +151,7 @@ export function CharacterProvider({ children }) {
   const reloadSharedCharacterCards = useCallback(async () => {
     if (!useRemoteStorage || !user || !activeCampaignId || isMaster) {
       setSharedCharacterCards([]);
+      sharedCharacterLoadFailedRef.current = false;
       return;
     }
 
@@ -159,10 +161,14 @@ export function CharacterProvider({ children }) {
       .eq('campaign_id', activeCampaignId);
 
     if (error) {
-      showToast(`Erro ao carregar cards compartilhados: ${error.message}`, 'error');
+      if (!sharedCharacterLoadFailedRef.current) {
+        showToast(`Erro ao carregar cards compartilhados: ${error.message}`, 'error');
+      }
+      sharedCharacterLoadFailedRef.current = true;
       return;
     }
 
+    sharedCharacterLoadFailedRef.current = false;
     setSharedCharacterCards((data || []).map(({ character_id, name, race }) => ({
       id: character_id,
       name,
@@ -176,6 +182,11 @@ export function CharacterProvider({ children }) {
     reloadSharedCharacterCards();
 
     if (!user || !activeCampaignId) return undefined;
+    const refreshVisibleSharedCards = () => {
+      if (document.visibilityState === 'visible') reloadSharedCharacterCards();
+    };
+    const sharedCardsRefreshTimer = window.setInterval(refreshVisibleSharedCards, 10000);
+    document.addEventListener('visibilitychange', refreshVisibleSharedCards);
     const channel = supabase
       .channel(`characters:${activeCampaignId}`)
       .on(
@@ -202,9 +213,16 @@ export function CharacterProvider({ children }) {
           reloadSharedCharacterCards();
         }
       )
-      .subscribe();
+      .subscribe((status, error) => {
+        if (status === 'SUBSCRIBED') reloadSharedCharacterCards();
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          console.error('Erro na sincronização em tempo real dos cards compartilhados:', error);
+        }
+      });
 
     return () => {
+      window.clearInterval(sharedCardsRefreshTimer);
+      document.removeEventListener('visibilitychange', refreshVisibleSharedCards);
       supabase.removeChannel(channel);
     };
   }, [activeCampaignId, reloadCharacters, reloadSharedCharacterCards, useRemoteStorage, user]);

@@ -1,8 +1,39 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useCharacters } from '../../context/CharacterContext.jsx';
+import { useProfiles } from '../../context/ProfileContext.jsx';
 import CharacterCard from './CharacterCard.jsx';
 import CharacterModal from './CharacterModal.jsx';
 import CharacterViewModal from './CharacterViewModal.jsx';
+
+const CHARACTER_TYPE_ORDER = {
+  Jogador: 0,
+  NPC: 1,
+  Monstro: 2,
+};
+
+function loadCardOrder(key) {
+  try {
+    const savedOrder = window.localStorage.getItem(key);
+    if (!savedOrder) return [];
+    const parsed = JSON.parse(savedOrder);
+    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [];
+  } catch (error) {
+    console.error('Erro ao carregar a ordem dos cards:', error);
+    return [];
+  }
+}
+
+function sortBySavedOrder(characters, orderedIds) {
+  const positions = new Map(orderedIds.map((id, index) => [id, index]));
+  return characters
+    .map((character, index) => ({ character, index }))
+    .sort((a, b) => {
+      const aPosition = positions.get(a.character.id) ?? Number.MAX_SAFE_INTEGER;
+      const bPosition = positions.get(b.character.id) ?? Number.MAX_SAFE_INTEGER;
+      return aPosition - bPosition || a.index - b.index;
+    })
+    .map(({ character }) => character);
+}
 
 export default function CharacterList() {
   const {
@@ -15,24 +46,87 @@ export default function CharacterList() {
     openModal,
     importCharacter
   } = useCharacters();
+  const { activeCampaign, currentProfile } = useProfiles();
   const importInputRef = useRef(null);
+  const cardOrderStorageKey = `grimorio_character_card_order_${activeCampaign?.id || 'local'}_${currentProfile?.id || 'anonymous'}`;
+  const [cardOrder, setCardOrder] = useState(() => ({
+    key: cardOrderStorageKey,
+    ids: loadCardOrder(cardOrderStorageKey),
+  }));
+  const [draggedCard, setDraggedCard] = useState(null);
+  const [dragOverCardId, setDragOverCardId] = useState(null);
+  const orderedCardIds = cardOrder.key === cardOrderStorageKey ? cardOrder.ids : [];
+
+  useEffect(() => {
+    setCardOrder({
+      key: cardOrderStorageKey,
+      ids: loadCardOrder(cardOrderStorageKey),
+    });
+  }, [cardOrderStorageKey]);
+
+  useEffect(() => {
+    if (cardOrder.key !== cardOrderStorageKey) return;
+    try {
+      window.localStorage.setItem(cardOrderStorageKey, JSON.stringify(cardOrder.ids));
+    } catch (error) {
+      console.error('Erro ao salvar a ordem dos cards:', error);
+    }
+  }, [cardOrder, cardOrderStorageKey]);
 
   const countAll = visibleCharacters.length + sharedCharacters.length;
   const countPjs = visibleCharacters.filter(c => c.type === 'Jogador').length;
   const countNpcs = visibleCharacters.filter(c => c.type === 'NPC').length;
   const countMonsters = visibleCharacters.filter(c => c.type === 'Monstro').length;
+  const orderPositions = new Map(orderedCardIds.map((id, index) => [id, index]));
 
-  const filteredCharacters = visibleCharacters.filter(c => {
-    const matchesCategory = categoryFilter === 'ALL' || c.type === categoryFilter;
-    const matchesSearch = c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (c.characterClass && c.characterClass.toLowerCase().includes(searchQuery.toLowerCase()));
-    return matchesCategory && matchesSearch;
-  }).map((character) => ({ character, restricted: false }));
+  const orderedCharacters = [...visibleCharacters]
+    .sort((a, b) => (
+      (CHARACTER_TYPE_ORDER[a.type] ?? 3) - (CHARACTER_TYPE_ORDER[b.type] ?? 3)
+      || (orderPositions.get(a.id) ?? Number.MAX_SAFE_INTEGER)
+        - (orderPositions.get(b.id) ?? Number.MAX_SAFE_INTEGER)
+    ));
+  const orderedSharedCharacters = sortBySavedOrder(sharedCharacters, orderedCardIds);
+  const filteredCharacters = orderedCharacters
+    .filter(c => {
+      const matchesCategory = categoryFilter === 'ALL' || c.type === categoryFilter;
+      const matchesSearch = c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (c.characterClass && c.characterClass.toLowerCase().includes(searchQuery.toLowerCase()));
+      return matchesCategory && matchesSearch;
+    })
+    .map((character) => ({ character, restricted: false }));
   if (categoryFilter === 'ALL') {
-    filteredCharacters.push(...sharedCharacters
+    filteredCharacters.push(...orderedSharedCharacters
       .filter((character) => character.name.toLowerCase().includes(searchQuery.toLowerCase()))
       .map((character) => ({ character, restricted: true })));
   }
+
+  const getCardGroup = (character, restricted) => (
+    restricted ? 'shared' : character.type
+  );
+  const getGroupCharacters = (group) => (
+    group === 'shared'
+      ? sharedCharacters
+      : visibleCharacters.filter((character) => character.type === group)
+  );
+  const handleCardDrop = (targetId, targetGroup, insertAfter) => {
+    if (!draggedCard || draggedCard.group !== targetGroup || draggedCard.id === targetId) return;
+
+    const groupCharacters = sortBySavedOrder(getGroupCharacters(targetGroup), orderedCardIds);
+    const sourceIndex = groupCharacters.findIndex((character) => character.id === draggedCard.id);
+    const targetIndex = groupCharacters.findIndex((character) => character.id === targetId);
+    if (sourceIndex === -1 || targetIndex === -1) return;
+
+    const [movedCharacter] = groupCharacters.splice(sourceIndex, 1);
+    groupCharacters.splice(targetIndex + (insertAfter ? 1 : 0), 0, movedCharacter);
+    const groupIds = new Set(getGroupCharacters(targetGroup).map((character) => character.id));
+    const nextOrder = [
+      ...orderedCardIds.filter((id) => !groupIds.has(id)),
+      ...groupCharacters.map((character) => character.id),
+    ];
+    setCardOrder({ key: cardOrderStorageKey, ids: nextOrder });
+    setDraggedCard(null);
+    setDragOverCardId(null);
+  };
 
   const getSubtabClass = (category) => {
     const isActive = categoryFilter === category;
@@ -113,7 +207,28 @@ export default function CharacterList() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filteredCharacters.map(({ character, restricted }) => (
-            <CharacterCard key={character.id} character={character} restricted={restricted} />
+            <CharacterCard
+              key={character.id}
+              character={character}
+              restricted={restricted}
+              isDraggable={getGroupCharacters(getCardGroup(character, restricted)).length > 1}
+              isDropTarget={dragOverCardId === character.id}
+              canDrop={Boolean(draggedCard
+                && draggedCard.group === getCardGroup(character, restricted)
+                && draggedCard.id !== character.id)}
+              onCardDragStart={() => setDraggedCard({
+                id: character.id,
+                group: getCardGroup(character, restricted),
+              })}
+              onCardDragOver={() => setDragOverCardId(character.id)}
+              onCardDrop={(insertAfter) => (
+                handleCardDrop(character.id, getCardGroup(character, restricted), insertAfter)
+              )}
+              onCardDragEnd={() => {
+                setDraggedCard(null);
+                setDragOverCardId(null);
+              }}
+            />
           ))}
         </div>
       )}

@@ -3,7 +3,17 @@ import { useCharacters } from '../../context/CharacterContext.jsx';
 import { useProfiles } from '../../context/ProfileContext.jsx';
 import { ECOS_GODS, getArmorAdjustedStats } from '../../constants/rules.js';
 
-export default function CharacterCard({ character, restricted = false }) {
+export default function CharacterCard({
+  character,
+  restricted = false,
+  isDraggable = false,
+  isDropTarget = false,
+  canDrop = false,
+  onCardDragStart,
+  onCardDragOver,
+  onCardDrop,
+  onCardDragEnd,
+}) {
   const {
     openModal,
     openViewModal,
@@ -28,6 +38,32 @@ export default function CharacterCard({ character, restricted = false }) {
 
   return (
     <article
+      draggable={isDraggable}
+      onDragStart={(event) => {
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', character.id);
+        onCardDragStart?.();
+      }}
+      onDragOver={(event) => {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = canDrop ? 'move' : 'none';
+        if (canDrop) onCardDragOver?.();
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (canDrop) {
+          const bounds = event.currentTarget.getBoundingClientRect();
+          const columns = event.currentTarget.parentElement
+            ? window.getComputedStyle(event.currentTarget.parentElement).gridTemplateColumns.split(' ').length
+            : 1;
+          const insertAfter = columns > 1
+            ? event.clientX >= bounds.left + bounds.width / 2
+            : event.clientY >= bounds.top + bounds.height / 2;
+          onCardDrop?.(insertAfter);
+        }
+      }}
+      onDragEnd={onCardDragEnd}
       onClick={() => {
         if (!restricted) openViewModal(character);
       }}
@@ -39,7 +75,9 @@ export default function CharacterCard({ character, restricted = false }) {
       }}
       tabIndex={restricted ? -1 : 0}
       aria-label={restricted ? `Card de ${character.name}` : `Abrir ficha de ${character.name}`}
-      className={`bg-zinc-900 border border-zinc-800 rounded-xl p-4 flex flex-col justify-between hover:border-zinc-700 ${restricted ? '' : 'focus:outline-none focus:ring-2 focus:ring-red-600 cursor-pointer'} transition space-y-3 shadow-lg`}
+      aria-roledescription={isDraggable ? 'Card reordenável' : undefined}
+      title={isDraggable ? 'Arraste para reordenar dentro do grupo' : undefined}
+      className={`bg-zinc-900 border border-zinc-800 rounded-xl p-4 flex flex-col justify-between hover:border-zinc-700 ${restricted ? '' : 'focus:outline-none focus:ring-2 focus:ring-red-600 cursor-pointer'} ${isDraggable ? 'cursor-grab active:cursor-grabbing' : ''} ${isDropTarget ? 'border-red-500 ring-2 ring-red-500/60' : ''} transition space-y-3 shadow-lg`}
     >
       <div className="space-y-3">
         {/* Header do Card */}
@@ -83,6 +121,14 @@ export default function CharacterCard({ character, restricted = false }) {
           </div>
 
           <div className="flex space-x-1 shrink-0">
+            {isDraggable && (
+              <span
+                aria-hidden="true"
+                className="text-zinc-600 p-1.5 text-xs cursor-grab"
+              >
+                <i className="fa-solid fa-grip-vertical"></i>
+              </span>
+            )}
             {isMaster && (
               <button
                 type="button"
