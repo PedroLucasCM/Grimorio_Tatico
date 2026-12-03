@@ -159,7 +159,7 @@ export function CharacterProvider({ children }) {
 
     const { data, error } = await supabase
       .from('shared_character_cards')
-      .select('character_id, name, race')
+      .select('character_id, name, race, owner_profile_id, is_player_character')
       .eq('campaign_id', activeCampaignId);
 
     if (error) {
@@ -171,10 +171,18 @@ export function CharacterProvider({ children }) {
     }
 
     sharedCharacterLoadFailedRef.current = false;
-    setSharedCharacterCards((data || []).map(({ character_id, name, race }) => ({
+    setSharedCharacterCards((data || []).map(({
+      character_id,
+      name,
+      race,
+      owner_profile_id,
+      is_player_character,
+    }) => ({
       id: character_id,
       name,
       race,
+      ownerProfileId: owner_profile_id || '',
+      isPlayerCharacter: is_player_character === true,
     })));
   }, [activeCampaignId, isMaster, showToast, useRemoteStorage, user]);
 

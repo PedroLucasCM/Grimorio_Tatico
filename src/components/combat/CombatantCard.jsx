@@ -476,8 +476,15 @@ export default function CombatantCard({ combatant, isActive }) {
                     onClick={() => handleWeaponClick(wIdx)}
                     className={`w-full text-left px-2.5 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800 transition text-xs font-mono flex items-center justify-between group ${cannotAct ? 'opacity-40 cursor-not-allowed' : 'hover:border-red-600 hover:bg-zinc-800'}`}
                   >
-                    <span className="truncate pr-2 text-zinc-300 group-hover:text-white">
-                      <i className="fa-solid fa-hand-fist text-red-400 me-1.5"></i> {w.name} (+{w.hitBonus} | {w.dice}{w.baseDamage ? `+${w.baseDamage}` : ''})
+                    <span className="min-w-0 flex-1 pr-2 text-zinc-300 group-hover:text-white">
+                      <span className="block truncate">
+                        <i className="fa-solid fa-hand-fist text-red-400 me-1.5"></i> {w.name} (+{w.hitBonus} | {w.dice}{w.baseDamage ? `+${w.baseDamage}` : ''})
+                      </span>
+                      {(w.condition || w.elementalDamageType || w.buffEffectId) && (
+                        <span className="block truncate text-[9px] font-sans text-amber-400">
+                          <i className="fa-solid fa-sparkles me-1"></i>Efeito ao acertar
+                        </span>
+                      )}
                     </span>
                     <span className="text-[10px] font-bold uppercase text-red-400 bg-red-950/80 px-2 py-0.5 rounded border border-red-800/50 group-hover:bg-red-600 group-hover:text-white transition shrink-0">
                       Atacar <i className="fa-solid fa-dice-d20 ms-1"></i>

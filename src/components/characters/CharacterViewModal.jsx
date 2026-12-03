@@ -20,7 +20,8 @@ import { useDice } from '../../context/DiceContext.jsx';
 import { useFeed } from '../../context/FeedContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useProfiles } from '../../context/ProfileContext.jsx';
-import { getCanonicalConditionName, getConditionColor } from '../../constants/conditions.js';
+import { getCanonicalConditionName, getConditionColor, WEAPON_BUFFS } from '../../constants/conditions.js';
+import { ELEMENTAL_DAMAGE_TYPES } from '../../constants/weaponEffects.js';
 
 const ATTRIBUTE_LABELS = [
   ['for', 'FOR', 'Força'],
@@ -481,6 +482,19 @@ export default function CharacterViewModal({ readOnly = false }) {
                           .filter(Boolean)
                           .join(' · ') || 'Arma'}
                       </p>
+                      {(weapon.condition || weapon.elementalDamageType || weapon.buffEffectId) && (
+                        <p className="mt-1 text-[10px] text-amber-300">
+                          {[
+                            weapon.condition ? `Ao acertar: ${weapon.condition}` : null,
+                            weapon.elementalDamageType
+                              ? `+${weapon.elementalDamageDice || "1d4"} ${ELEMENTAL_DAMAGE_TYPES.find((type) => type.id === weapon.elementalDamageType)?.name || weapon.elementalDamageType}`
+                              : null,
+                            weapon.buffEffectId
+                              ? `${WEAPON_BUFFS.find((effect) => effect.id === weapon.buffEffectId)?.name || "Buff"} em ${weapon.buffTarget === "target" ? "alvo" : "atacante"}`
+                              : null,
+                          ].filter(Boolean).join(" · ")}
+                        </p>
+                      )}
                     </li>
                   ))}
                 </ul>

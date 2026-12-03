@@ -23,17 +23,19 @@ import {
   getArmorRules,
   getArmorAdjustedStats,
 } from "../../constants/rules.js";
+import { ALL_CONDITIONS, WEAPON_BUFFS } from "../../constants/conditions.js";
+import { ELEMENTAL_DAMAGE_TYPES } from "../../constants/weaponEffects.js";
 
 function buildPassiveEffectList(raceId, className, godId, lineageId = "") {
   return buildPermanentPassiveEffects(raceId, className, lineageId, godId);
 }
 
 async function optimizeAvatar(file) {
-  if (!file.type.startsWith('image/')) {
-    throw new Error('Selecione um arquivo de imagem válido.');
+  if (!file.type.startsWith("image/")) {
+    throw new Error("Selecione um arquivo de imagem válido.");
   }
   if (file.size > 10 * 1024 * 1024) {
-    throw new Error('A imagem deve ter no máximo 10 MB.');
+    throw new Error("A imagem deve ter no máximo 10 MB.");
   }
 
   const imageUrl = URL.createObjectURL(file);
@@ -41,25 +43,25 @@ async function optimizeAvatar(file) {
     const image = new Image();
     await new Promise((resolve, reject) => {
       image.onload = resolve;
-      image.onerror = () => reject(new Error('Não foi possível abrir esta imagem.'));
+      image.onerror = () => reject(new Error("Não foi possível abrir esta imagem."));
       image.src = imageUrl;
     });
 
     if (!image.naturalWidth || !image.naturalHeight || image.naturalWidth * image.naturalHeight > 40000000) {
-      throw new Error('A resolução da imagem é muito alta para processar.');
+      throw new Error("A resolução da imagem é muito alta para processar.");
     }
 
     const scale = Math.min(1, 512 / Math.max(image.naturalWidth, image.naturalHeight));
-    const canvas = document.createElement('canvas');
+    const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
     canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('Não foi possível processar esta imagem.');
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Não foi possível processar esta imagem.");
 
-    context.fillStyle = '#18181b';
+    context.fillStyle = "#18181b";
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/jpeg', 0.82);
+    return canvas.toDataURL("image/jpeg", 0.82);
   } finally {
     URL.revokeObjectURL(imageUrl);
   }
@@ -144,7 +146,7 @@ export default function CharacterModal() {
         ["for", "agi", "int", "vig", "pre"].map((key) => {
           const parsed = parseInt(baseAttrs[key]);
           return [key, Number.isNaN(parsed) ? 1 : Math.max(0, Math.min(5, parsed))];
-        })
+        }),
       );
 
       const finalAttrs = calculateFinalAttributes(baseAttrs, race, humanBonus);
@@ -157,16 +159,12 @@ export default function CharacterModal() {
         attributes: finalAttrs,
       });
       const availableLineages = Object.keys(ECOS_CLASSES[characterClass]?.lineages || {});
-      const lineage = availableLineages.includes(editingCharacter.lineage)
-        ? editingCharacter.lineage
-        : "";
+      const lineage = availableLineages.includes(editingCharacter.lineage) ? editingCharacter.lineage : "";
       const generatedPassiveEffects = buildPassiveEffectList(race, characterClass, editingCharacter.god || "nenhum", lineage);
       const savedPassiveEffects = Array.isArray(editingCharacter.passiveEffects)
         ? [
             ...generatedPassiveEffects,
-            ...editingCharacter.passiveEffects.filter((saved) =>
-              !generatedPassiveEffects.some((generated) => generated.name === saved.name)
-            ),
+            ...editingCharacter.passiveEffects.filter((saved) => !generatedPassiveEffects.some((generated) => generated.name === saved.name)),
           ]
         : generatedPassiveEffects;
 
@@ -202,9 +200,7 @@ export default function CharacterModal() {
         consumables: Array.isArray(editingCharacter.consumables) ? editingCharacter.consumables : [],
         activeEffects: Array.isArray(editingCharacter.activeEffects) ? editingCharacter.activeEffects : [],
         freeNextSpell: editingCharacter.freeNextSpell === true,
-        longRestAbilitiesUsed: Array.isArray(editingCharacter.longRestAbilitiesUsed)
-          ? editingCharacter.longRestAbilitiesUsed
-          : [],
+        longRestAbilitiesUsed: Array.isArray(editingCharacter.longRestAbilitiesUsed) ? editingCharacter.longRestAbilitiesUsed : [],
         skills: editingCharacter.skills || "",
         passiveEffects: savedPassiveEffects,
         notes: editingCharacter.notes || "",
@@ -265,17 +261,17 @@ export default function CharacterModal() {
     try {
       const avatar = await optimizeAvatar(file);
       setFormData((previous) => ({ ...previous, avatar }));
-      showToast('Imagem adicionada à ficha.');
+      showToast("Imagem adicionada à ficha.");
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Não foi possível processar a imagem.', 'error');
+      showToast(error instanceof Error ? error.message : "Não foi possível processar a imagem.", "error");
     } finally {
-      event.target.value = '';
+      event.target.value = "";
     }
   };
 
   const removeAvatar = () => {
-    setFormData((previous) => ({ ...previous, avatar: '' }));
-    if (avatarInputRef.current) avatarInputRef.current.value = '';
+    setFormData((previous) => ({ ...previous, avatar: "" }));
+    if (avatarInputRef.current) avatarInputRef.current.value = "";
   };
 
   const applyArmorCalculations = (updated) => {
@@ -283,15 +279,7 @@ export default function CharacterModal() {
     const agility = updated.attributes?.agi ?? 0;
     return {
       ...updated,
-      defense: calculateEcosDefense(
-        armor?.bonusCa || 0,
-        agility,
-        updated.race,
-        updated.characterClass,
-        0,
-        updated.armor,
-        updated.attributes
-      ),
+      defense: calculateEcosDefense(armor?.bonusCa || 0, agility, updated.race, updated.characterClass, 0, updated.armor, updated.attributes),
       movement: calculateEcosMovement(agility, updated.race, 0, updated.armor, updated.attributes),
     };
   };
@@ -500,7 +488,22 @@ export default function CharacterModal() {
   };
 
   // --- ARMAS ---
-  const handleAddWeapon = (weapon = { name: "", hitBonus: 0, dice: "1d6", baseDamage: 0, type: "cortante", attr: "FOR", skill: "Luta" }) => {
+  const handleAddWeapon = (
+    weapon = {
+      name: "",
+      hitBonus: 0,
+      dice: "1d6",
+      baseDamage: 0,
+      type: "cortante",
+      attr: "FOR",
+      skill: "Luta",
+      condition: "",
+      elementalDamageType: "",
+      elementalDamageDice: "",
+      buffEffectId: "",
+      buffTarget: "attacker",
+    },
+  ) => {
     setFormData((prev) => {
       if (prev.weapons.length === 1 && !prev.weapons[0].name.trim()) {
         return { ...prev, weapons: [weapon] };
@@ -528,12 +531,7 @@ export default function CharacterModal() {
   const handleAddSpell = (spell = { name: "", spellType: "damage", hitBonus: 0, dice: "1d20", baseDamage: 0, cost: 1, condition: "" }) => {
     setFormData((prev) => ({
       ...prev,
-      spells: [
-        ...prev.spells,
-        prev.type === "Monstro"
-          ? { ...spell, cost: 0, dice: spell.dice || "1d6" }
-          : spell,
-      ],
+      spells: [...prev.spells, prev.type === "Monstro" ? { ...spell, cost: 0, dice: spell.dice || "1d6" } : spell],
     }));
   };
 
@@ -627,9 +625,10 @@ export default function CharacterModal() {
   const defenseBreakdown = {
     base: 5,
     armor: selectedArmorObj?.bonusCa || 0,
-    agility: armorRules.agilityDefenseCap === null || armorRules.agilityDefenseCap === undefined
-      ? formData.attributes?.agi || 0
-      : Math.min(formData.attributes?.agi || 0, armorRules.agilityDefenseCap),
+    agility:
+      armorRules.agilityDefenseCap === null || armorRules.agilityDefenseCap === undefined
+        ? formData.attributes?.agi || 0
+        : Math.min(formData.attributes?.agi || 0, armorRules.agilityDefenseCap),
     classBonus: formData.characterClass === "Combatente" ? 2 : 0,
     raceBonus: formData.race === "Argoniano" ? 2 : formData.race === "Rakshasa" ? 1 : 0,
     vulnerablePenalty: armorRules.vulnerable ? 2 : 0,
@@ -663,7 +662,7 @@ export default function CharacterModal() {
             <div className="flex flex-wrap items-center gap-3 rounded-lg border border-zinc-800 bg-zinc-900/60 p-3">
               <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-zinc-700 bg-zinc-950 text-zinc-600">
                 {formData.avatar ? (
-                  <img src={formData.avatar} alt={`Avatar de ${formData.name || 'personagem'}`} className="h-full w-full object-cover" />
+                  <img src={formData.avatar} alt={`Avatar de ${formData.name || "personagem"}`} className="h-full w-full object-cover" />
                 ) : (
                   <i className="fa-solid fa-user text-2xl"></i>
                 )}
@@ -686,7 +685,8 @@ export default function CharacterModal() {
                   onClick={() => avatarInputRef.current?.click()}
                   className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs font-semibold text-zinc-200 transition hover:border-blue-600 hover:text-blue-300"
                 >
-                  <i className="fa-solid fa-upload mr-1.5"></i>{formData.avatar ? 'Trocar imagem' : 'Enviar imagem'}
+                  <i className="fa-solid fa-upload mr-1.5"></i>
+                  {formData.avatar ? "Trocar imagem" : "Enviar imagem"}
                 </button>
                 {formData.avatar && (
                   <button
@@ -721,27 +721,29 @@ export default function CharacterModal() {
                   value={formData.type}
                   onChange={(e) => {
                     const type = e.target.value;
-                    setFormData((previous) => type === "Monstro"
-                      ? {
-                          ...previous,
-                          type,
-                          race: "",
-                          characterClass: "",
-                          lineage: "",
-                          hpMax: previous.hpMax || 10,
-                          resourceMax: 0,
-                          defense: previous.defense || 10,
-                          movement: previous.movement || 6,
-                          initBonus: previous.initBonus || 0,
-                          trainedSkills: [],
-                          consumables: [],
-                        }
-                      : {
-                          ...previous,
-                          type,
-                          race: previous.race || "Humano",
-                          characterClass: previous.characterClass || "Combatente",
-                        });
+                    setFormData((previous) =>
+                      type === "Monstro"
+                        ? {
+                            ...previous,
+                            type,
+                            race: "",
+                            characterClass: "",
+                            lineage: "",
+                            hpMax: previous.hpMax || 10,
+                            resourceMax: 0,
+                            defense: previous.defense || 10,
+                            movement: previous.movement || 6,
+                            initBonus: previous.initBonus || 0,
+                            trainedSkills: [],
+                            consumables: [],
+                          }
+                        : {
+                            ...previous,
+                            type,
+                            race: previous.race || "Humano",
+                            characterClass: previous.characterClass || "Combatente",
+                          },
+                    );
                   }}
                   className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-sm text-zinc-200 focus:border-red-600 focus:outline-none"
                 >
@@ -764,7 +766,9 @@ export default function CharacterModal() {
                       <option value={formData.ownerProfileId}>Perfil removido</option>
                     )}
                     {profiles.map((profile) => (
-                      <option key={profile.id} value={profile.id}>{profile.name}</option>
+                      <option key={profile.id} value={profile.id}>
+                        {profile.name}
+                      </option>
                     ))}
                   </select>
                 </div>
@@ -772,9 +776,7 @@ export default function CharacterModal() {
 
               {/* Raça */}
               <div>
-                <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
-                  {isMonster ? "Raça do Monstro" : "Raça de Gaia"}
-                </label>
+                <label className="block text-[11px] font-semibold text-zinc-400 mb-1">{isMonster ? "Raça do Monstro" : "Raça de Gaia"}</label>
                 <select
                   value={formData.race || ""}
                   onChange={(e) => handleRaceChange(e.target.value)}
@@ -790,542 +792,547 @@ export default function CharacterModal() {
               </div>
 
               {!isMonster && (
-              <>
-              {/* Classe */}
-              <div>
-                <label className="block text-[11px] font-semibold text-zinc-400 mb-1">Classe Base</label>
-                <select
-                  value={formData.characterClass}
-                  onChange={(e) => handleClassChange(e.target.value)}
-                  className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-sm text-red-400 font-bold focus:border-red-600 focus:outline-none"
-                >
-                  <option value="Combatente">Combatente (PV: 20+VIG, PF: 3+PRE)</option>
-                  <option value="Especialista">Especialista (PV: 16+VIG, PF: 4+PRE)</option>
-                  <option value="Místico">Místico (PV: 12+VIG, PF: 5+PRE)</option>
-                </select>
-              </div>
+                <>
+                  {/* Classe */}
+                  <div>
+                    <label className="block text-[11px] font-semibold text-zinc-400 mb-1">Classe Base</label>
+                    <select
+                      value={formData.characterClass}
+                      onChange={(e) => handleClassChange(e.target.value)}
+                      className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-sm text-red-400 font-bold focus:border-red-600 focus:outline-none"
+                    >
+                      <option value="Combatente">Combatente (PV: 20+VIG, PF: 3+PRE)</option>
+                      <option value="Especialista">Especialista (PV: 16+VIG, PF: 4+PRE)</option>
+                      <option value="Místico">Místico (PV: 12+VIG, PF: 5+PRE)</option>
+                    </select>
+                  </div>
 
-              {editingCharacter && (
-                <div>
-                  <label className="block text-[11px] font-semibold text-zinc-400 mb-1">Linhagem</label>
-                  <select
-                    value={formData.lineage}
-                    onChange={(e) => handleLineageChange(e.target.value)}
-                    className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-sm text-amber-300 font-semibold focus:border-red-600 focus:outline-none"
-                  >
-                    <option value="">Nenhuma linhagem</option>
-                    {Object.entries(selectedClassObj?.lineages || {}).map(([id, lineage]) => (
-                      <option key={id} value={id}>{lineage.name}</option>
-                    ))}
-                  </select>
-                  {selectedLineageObj?.mainAttrs && (
-                    <p className="mt-1 text-[10px] text-zinc-500">
-                      Atributos principais: {selectedLineageObj.mainAttrs.join(" e ")}
-                    </p>
+                  {editingCharacter && (
+                    <div>
+                      <label className="block text-[11px] font-semibold text-zinc-400 mb-1">Linhagem</label>
+                      <select
+                        value={formData.lineage}
+                        onChange={(e) => handleLineageChange(e.target.value)}
+                        className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-sm text-amber-300 font-semibold focus:border-red-600 focus:outline-none"
+                      >
+                        <option value="">Nenhuma linhagem</option>
+                        {Object.entries(selectedClassObj?.lineages || {}).map(([id, lineage]) => (
+                          <option key={id} value={id}>
+                            {lineage.name}
+                          </option>
+                        ))}
+                      </select>
+                      {selectedLineageObj?.mainAttrs && (
+                        <p className="mt-1 text-[10px] text-zinc-500">Atributos principais: {selectedLineageObj.mainAttrs.join(" e ")}</p>
+                      )}
+                    </div>
                   )}
-                </div>
+                </>
               )}
-              </>
-              )}
-
             </div>
 
             {!isMonster && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-              {/* Divindade */}
-              <div>
-                <label className="block text-[11px] font-semibold text-zinc-400 mb-1">Divindade (Panteão de Gaia)</label>
-                <select
-                  value={formData.god}
-                  onChange={(e) => handleGodChange(e.target.value)}
-                  className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-sm text-purple-300 focus:border-red-600 focus:outline-none"
-                >
-                  {ECOS_GODS.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.name} - {g.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                {/* Divindade */}
+                <div>
+                  <label className="block text-[11px] font-semibold text-zinc-400 mb-1">Divindade (Panteão de Gaia)</label>
+                  <select
+                    value={formData.god}
+                    onChange={(e) => handleGodChange(e.target.value)}
+                    className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-sm text-purple-300 focus:border-red-600 focus:outline-none"
+                  >
+                    {ECOS_GODS.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name} - {g.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-              {/* Armadura Corporal (CA) */}
-              <div>
-                <label className="block text-[11px] font-semibold text-zinc-400 mb-1">Armadura Corporal (Defesa)</label>
-                <select
-                  value={formData.armor}
-                  onChange={(e) => handleArmorChange(e.target.value)}
-                  className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-sm text-blue-300 focus:border-red-600 focus:outline-none"
-                >
-                  {ECOS_ARMORS.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
-                {selectedArmorObj?.description && (
-                  <>
-                    <p className="mt-1 text-[10px] leading-relaxed text-zinc-500">{selectedArmorObj.description}</p>
-                    {selectedArmorObj.id !== "none" && (
-                      <p className={`mt-1 text-[10px] font-semibold ${armorRules.meetsRequirements ? "text-emerald-400" : "text-amber-300"}`}>
-                        {armorRules.meetsRequirements ? "Requisitos atendidos." : "Atributos insuficientes: penalidades por armadura serão aplicadas."}
-                      </p>
-                    )}
-                  </>
-                )}
+                {/* Armadura Corporal (CA) */}
+                <div>
+                  <label className="block text-[11px] font-semibold text-zinc-400 mb-1">Armadura Corporal (Defesa)</label>
+                  <select
+                    value={formData.armor}
+                    onChange={(e) => handleArmorChange(e.target.value)}
+                    className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-sm text-blue-300 focus:border-red-600 focus:outline-none"
+                  >
+                    {ECOS_ARMORS.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                  {selectedArmorObj?.description && (
+                    <>
+                      <p className="mt-1 text-[10px] leading-relaxed text-zinc-500">{selectedArmorObj.description}</p>
+                      {selectedArmorObj.id !== "none" && (
+                        <p className={`mt-1 text-[10px] font-semibold ${armorRules.meetsRequirements ? "text-emerald-400" : "text-amber-300"}`}>
+                          {armorRules.meetsRequirements
+                            ? "Requisitos atendidos."
+                            : "Atributos insuficientes: penalidades por armadura serão aplicadas."}
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
               </div>
-            </div>
             )}
 
             {/* Informações da Raça e Divindade selecionadas */}
             {!isMonster && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] pt-1">
-              {selectedRaceObj && (
-                <div className="bg-zinc-900/70 p-2.5 rounded-lg border border-zinc-800/80">
-                  <span className="font-bold text-amber-400 block mb-1">
-                    <i className="fa-solid fa-paw me-1"></i> Traços Raciais: {selectedRaceObj.name}
-                  </span>
-                  <ul className="text-zinc-400 space-y-0.5 list-disc list-inside">
-                    {selectedRaceObj.traits.map((t, idx) => (
-                      <li key={idx}>
-                        <strong className="text-zinc-300">{t.name}:</strong> {t.effect}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] pt-1">
+                {selectedRaceObj && (
+                  <div className="bg-zinc-900/70 p-2.5 rounded-lg border border-zinc-800/80">
+                    <span className="font-bold text-amber-400 block mb-1">
+                      <i className="fa-solid fa-paw me-1"></i> Traços Raciais: {selectedRaceObj.name}
+                    </span>
+                    <ul className="text-zinc-400 space-y-0.5 list-disc list-inside">
+                      {selectedRaceObj.traits.map((t, idx) => (
+                        <li key={idx}>
+                          <strong className="text-zinc-300">{t.name}:</strong> {t.effect}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
 
-              {selectedGodObj && selectedGodObj.id !== "nenhum" && (
-                <div className="bg-zinc-900/70 p-2.5 rounded-lg border border-purple-900/40">
-                  <span className="font-bold text-purple-400 block mb-1">
-                    <i className="fa-solid fa-ankh me-1"></i> {selectedGodObj.name} ({selectedGodObj.title})
-                  </span>
-                  <p className="text-zinc-300">
-                    <strong className="text-emerald-400">Bênção:</strong> {selectedGodObj.blessing}
-                  </p>
-                  <p className="text-zinc-400 mt-0.5">
-                    <strong className="text-red-400">Fardo:</strong> {selectedGodObj.burden}
-                  </p>
-                </div>
-              )}
-            </div>
+                {selectedGodObj && selectedGodObj.id !== "nenhum" && (
+                  <div className="bg-zinc-900/70 p-2.5 rounded-lg border border-purple-900/40">
+                    <span className="font-bold text-purple-400 block mb-1">
+                      <i className="fa-solid fa-ankh me-1"></i> {selectedGodObj.name} ({selectedGodObj.title})
+                    </span>
+                    <p className="text-zinc-300">
+                      <strong className="text-emerald-400">Bênção:</strong> {selectedGodObj.blessing}
+                    </p>
+                    <p className="text-zinc-400 mt-0.5">
+                      <strong className="text-red-400">Fardo:</strong> {selectedGodObj.burden}
+                    </p>
+                  </div>
+                )}
+              </div>
             )}
           </div>
 
           {/* 2. ATRIBUTOS PRINCIPAIS & DISTRIBUIÇÃO DE PONTOS */}
           {!isMonster && (
-          <div className="bg-zinc-950/60 p-4 rounded-xl border border-zinc-800 space-y-3">
-            <div className="flex flex-wrap justify-between items-center gap-2">
-              <div>
-                <span className="text-xs font-bold text-red-400 uppercase tracking-wider flex items-center gap-1.5">
-                  <i className="fa-solid fa-chart-simple"></i> 2. Atributos Principais (Distribuição de Pontos)
-                </span>
-                <p className="text-[11px] text-zinc-400 mt-0.5">
-                  Base inicial: <strong>1 em todos os atributos</strong> + <strong>3 pontos livres</strong> (ou até 4 com a{" "}
-                  <em>Regra do Sacrifício</em> reduzindo 1 atributo a 0). Bônus raciais somam automaticamente sem gastar pontos livres!
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                {sacrificeActive && (
-                  <span className="text-[10px] bg-purple-950 text-purple-300 border border-purple-800/80 px-2 py-0.5 rounded font-bold">
-                    <i className="fa-solid fa-skull me-1"></i> Sacrifício Ativo (+{sacrificeBonus} pt{sacrificeBonus > 1 ? "s" : ""} livre
-                    {sacrificeBonus > 1 ? "s" : ""})
+            <div className="bg-zinc-950/60 p-4 rounded-xl border border-zinc-800 space-y-3">
+              <div className="flex flex-wrap justify-between items-center gap-2">
+                <div>
+                  <span className="text-xs font-bold text-red-400 uppercase tracking-wider flex items-center gap-1.5">
+                    <i className="fa-solid fa-chart-simple"></i> 2. Atributos Principais (Distribuição de Pontos)
                   </span>
-                )}
-                <div
-                  className={`text-xs font-mono font-bold px-2.5 py-1 rounded border flex items-center gap-1.5 ${
-                    remainingPoints === 0
-                      ? "bg-emerald-950 text-emerald-400 border-emerald-800"
-                      : remainingPoints > 0
-                        ? "bg-amber-950 text-amber-400 border-amber-800"
-                        : "bg-red-950 text-red-400 border-red-800"
-                  }`}
-                >
-                  <span className="font-sans font-semibold text-[11px]">Pontos Livres:</span>
-                  <span>
-                    {remainingPoints} / {maxBudget}
-                  </span>
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
+                    Base inicial: <strong>1 em todos os atributos</strong> + <strong>3 pontos livres</strong> (ou até 4 com a{" "}
+                    <em>Regra do Sacrifício</em> reduzindo 1 atributo a 0). Bônus raciais somam automaticamente sem gastar pontos livres!
+                  </p>
                 </div>
-              </div>
-            </div>
-
-            {/* Seletor de Bônus Humano (+1 à escolha) */}
-            {formData.race === "Humano" && (
-              <div className="bg-zinc-900/90 p-2.5 rounded-xl border border-amber-800/50 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs text-amber-300 font-bold flex items-center gap-1.5">
-                  <i className="fa-solid fa-user-plus"></i> Bônus Humano (+1 à sua escolha):
-                </span>
-                <div className="flex gap-1.5">
-                  {HUMAN_BONUS_CHOICES.map((b) => (
-                    <button
-                      key={b.id}
-                      type="button"
-                      onClick={() => handleHumanBonusChange(b.id)}
-                      className={`px-2.5 py-1 text-xs font-bold rounded-lg border transition ${
-                        formData.humanBonusAttr === b.id
-                          ? "bg-amber-600 text-white border-amber-400 shadow-md scale-105"
-                          : "bg-zinc-950 text-zinc-400 border-zinc-800 hover:text-zinc-200"
-                      }`}
-                    >
-                      {b.id.toUpperCase()}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Grid dos 5 Atributos com botões e sem setas do input */}
-            <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 text-center">
-              {[
-                { id: "for", label: "FOR", name: "Força" },
-                { id: "agi", label: "AGI", name: "Agilidade" },
-                { id: "int", label: "INT", name: "Intelecto" },
-                { id: "vig", label: "VIG", name: "Vigor" },
-                { id: "pre", label: "PRE", name: "Presença" },
-              ].map((attr) => {
-                const baseVal = currentBaseAttrs[attr.id] ?? 1;
-                const rMod = racialMods[attr.id] ?? 0;
-                const finalVal = formData.attributes[attr.id] ?? baseVal;
-
-                return (
+                <div className="flex items-center gap-2">
+                  {sacrificeActive && (
+                    <span className="text-[10px] bg-purple-950 text-purple-300 border border-purple-800/80 px-2 py-0.5 rounded font-bold">
+                      <i className="fa-solid fa-skull me-1"></i> Sacrifício Ativo (+{sacrificeBonus} pt{sacrificeBonus > 1 ? "s" : ""} livre
+                      {sacrificeBonus > 1 ? "s" : ""})
+                    </span>
+                  )}
                   <div
-                    key={attr.id}
-                    className="bg-zinc-900 p-3 rounded-xl border border-zinc-800 hover:border-zinc-700 transition flex flex-col justify-between"
+                    className={`text-xs font-mono font-bold px-2.5 py-1 rounded border flex items-center gap-1.5 ${
+                      remainingPoints === 0
+                        ? "bg-emerald-950 text-emerald-400 border-emerald-800"
+                        : remainingPoints > 0
+                          ? "bg-amber-950 text-amber-400 border-amber-800"
+                          : "bg-red-950 text-red-400 border-red-800"
+                    }`}
                   >
-                    <div>
-                      <span className="block text-xs font-black text-red-400">{attr.label}</span>
-                      <span className="block text-[10px] text-zinc-400 mb-1">{attr.name}</span>
-                    </div>
-
-                    {/* Controle da Base (Pontos Livres) */}
-                    <div className="bg-zinc-950/70 p-1.5 rounded-lg border border-zinc-800/80 my-1">
-                      <span className="text-[9px] text-zinc-500 font-semibold uppercase block mb-1">Base Livre</span>
-                      <div className="flex items-center justify-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleBaseAttrChange(attr.id, baseVal - 1)}
-                          disabled={baseVal <= 0 || (baseVal <= 1 && baseList.some((v, idx) => v < 1 && idx !== attrKeys.indexOf(attr.id)))}
-                          className="w-7 h-7 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 font-bold text-sm flex items-center justify-center transition disabled:opacity-20 disabled:cursor-not-allowed active:scale-95 shadow-sm"
-                          title="Diminuir 1 ponto base (Mínimo: 0)"
-                        >
-                          -
-                        </button>
-
-                        <span className="w-8 text-center text-base font-black text-zinc-100 select-none font-mono py-0.5">{baseVal}</span>
-
-                        <button
-                          type="button"
-                          onClick={() => handleBaseAttrChange(attr.id, baseVal + 1)}
-                          disabled={baseVal >= 5 || remainingPoints <= 0}
-                          className="w-7 h-7 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 font-bold text-sm flex items-center justify-center transition disabled:opacity-20 disabled:cursor-not-allowed active:scale-95 shadow-sm"
-                          title="Aumentar 1 ponto base"
-                        >
-                          +
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Bônus Racial e Total Final */}
-                    <div className="mt-1 pt-1.5 border-t border-zinc-800/80 space-y-1">
-                      <div className="flex justify-between items-center text-[10px]">
-                        <span className="text-zinc-500">Racial:</span>
-                        <span className={`font-mono font-bold ${rMod > 0 ? "text-emerald-400" : rMod < 0 ? "text-red-400" : "text-zinc-500"}`}>
-                          {rMod > 0 ? `+${rMod}` : rMod}
-                        </span>
-                      </div>
-                      <div className="flex justify-between items-center text-xs bg-zinc-950 px-2 py-1 rounded border border-zinc-800">
-                        <span className="text-zinc-300 font-bold">Total:</span>
-                        <span className="font-mono font-black text-amber-400 text-sm">{finalVal}</span>
-                      </div>
-                    </div>
+                    <span className="font-sans font-semibold text-[11px]">Pontos Livres:</span>
+                    <span>
+                      {remainingPoints} / {maxBudget}
+                    </span>
                   </div>
-                );
-              })}
+                </div>
+              </div>
+
+              {/* Seletor de Bônus Humano (+1 à escolha) */}
+              {formData.race === "Humano" && (
+                <div className="bg-zinc-900/90 p-2.5 rounded-xl border border-amber-800/50 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs text-amber-300 font-bold flex items-center gap-1.5">
+                    <i className="fa-solid fa-user-plus"></i> Bônus Humano (+1 à sua escolha):
+                  </span>
+                  <div className="flex gap-1.5">
+                    {HUMAN_BONUS_CHOICES.map((b) => (
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() => handleHumanBonusChange(b.id)}
+                        className={`px-2.5 py-1 text-xs font-bold rounded-lg border transition ${
+                          formData.humanBonusAttr === b.id
+                            ? "bg-amber-600 text-white border-amber-400 shadow-md scale-105"
+                            : "bg-zinc-950 text-zinc-400 border-zinc-800 hover:text-zinc-200"
+                        }`}
+                      >
+                        {b.id.toUpperCase()}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Grid dos 5 Atributos com botões e sem setas do input */}
+              <div className="grid grid-cols-1 sm:grid-cols-5 gap-3 text-center">
+                {[
+                  { id: "for", label: "FOR", name: "Força" },
+                  { id: "agi", label: "AGI", name: "Agilidade" },
+                  { id: "int", label: "INT", name: "Intelecto" },
+                  { id: "vig", label: "VIG", name: "Vigor" },
+                  { id: "pre", label: "PRE", name: "Presença" },
+                ].map((attr) => {
+                  const baseVal = currentBaseAttrs[attr.id] ?? 1;
+                  const rMod = racialMods[attr.id] ?? 0;
+                  const finalVal = formData.attributes[attr.id] ?? baseVal;
+
+                  return (
+                    <div
+                      key={attr.id}
+                      className="bg-zinc-900 p-3 rounded-xl border border-zinc-800 hover:border-zinc-700 transition flex flex-col justify-between"
+                    >
+                      <div>
+                        <span className="block text-xs font-black text-red-400">{attr.label}</span>
+                        <span className="block text-[10px] text-zinc-400 mb-1">{attr.name}</span>
+                      </div>
+
+                      {/* Controle da Base (Pontos Livres) */}
+                      <div className="bg-zinc-950/70 p-1.5 rounded-lg border border-zinc-800/80 my-1">
+                        <span className="text-[9px] text-zinc-500 font-semibold uppercase block mb-1">Base Livre</span>
+                        <div className="flex items-center justify-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleBaseAttrChange(attr.id, baseVal - 1)}
+                            disabled={baseVal <= 0 || (baseVal <= 1 && baseList.some((v, idx) => v < 1 && idx !== attrKeys.indexOf(attr.id)))}
+                            className="w-7 h-7 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 font-bold text-sm flex items-center justify-center transition disabled:opacity-20 disabled:cursor-not-allowed active:scale-95 shadow-sm"
+                            title="Diminuir 1 ponto base (Mínimo: 0)"
+                          >
+                            -
+                          </button>
+
+                          <span className="w-8 text-center text-base font-black text-zinc-100 select-none font-mono py-0.5">{baseVal}</span>
+
+                          <button
+                            type="button"
+                            onClick={() => handleBaseAttrChange(attr.id, baseVal + 1)}
+                            disabled={baseVal >= 5 || remainingPoints <= 0}
+                            className="w-7 h-7 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 font-bold text-sm flex items-center justify-center transition disabled:opacity-20 disabled:cursor-not-allowed active:scale-95 shadow-sm"
+                            title="Aumentar 1 ponto base"
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Bônus Racial e Total Final */}
+                      <div className="mt-1 pt-1.5 border-t border-zinc-800/80 space-y-1">
+                        <div className="flex justify-between items-center text-[10px]">
+                          <span className="text-zinc-500">Racial:</span>
+                          <span className={`font-mono font-bold ${rMod > 0 ? "text-emerald-400" : rMod < 0 ? "text-red-400" : "text-zinc-500"}`}>
+                            {rMod > 0 ? `+${rMod}` : rMod}
+                          </span>
+                        </div>
+                        <div className="flex justify-between items-center text-xs bg-zinc-950 px-2 py-1 rounded border border-zinc-800">
+                          <span className="text-zinc-300 font-bold">Total:</span>
+                          <span className="font-mono font-black text-amber-400 text-sm">{finalVal}</span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </div>
           )}
 
           {/* 2.1 PERÍCIAS TREINADAS DE GAIA (+5 BÔNUS) */}
           {!isMonster && (
-          <div className="bg-zinc-950/60 p-4 rounded-xl border border-zinc-800 space-y-3">
-            <div className="flex flex-wrap justify-between items-center gap-2">
-              <div>
-                <span className="text-xs font-bold text-red-400 uppercase tracking-wider flex items-center gap-1.5">
-                  <i className="fa-solid fa-graduation-cap"></i> 2.1 Perícias Treinadas (+5 de Bônus Oficial)
-                </span>
-                <p className="text-[11px] text-zinc-400 mt-0.5">
-                  {formData.characterClass === "Especialista"
-                    ? "Especialista: Começa com 2 perícias iniciais + 4 perícias treinadas adicionais de classe (Total: 6)."
-                    : "Personagens iniciam com 2 perícias treinadas à sua escolha (concedem +5 no teste)."}
-                </p>
+            <div className="bg-zinc-950/60 p-4 rounded-xl border border-zinc-800 space-y-3">
+              <div className="flex flex-wrap justify-between items-center gap-2">
+                <div>
+                  <span className="text-xs font-bold text-red-400 uppercase tracking-wider flex items-center gap-1.5">
+                    <i className="fa-solid fa-graduation-cap"></i> 2.1 Perícias Treinadas (+5 de Bônus Oficial)
+                  </span>
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
+                    {formData.characterClass === "Especialista"
+                      ? "Especialista: Começa com 2 perícias iniciais + 4 perícias treinadas adicionais de classe (Total: 6)."
+                      : "Personagens iniciam com 2 perícias treinadas à sua escolha (concedem +5 no teste)."}
+                  </p>
+                </div>
+                <div
+                  className={`text-xs font-mono font-bold px-2.5 py-1 rounded border flex items-center gap-1.5 ${
+                    (formData.trainedSkills || []).length === maxTrainedSkills
+                      ? "bg-emerald-950 text-emerald-400 border-emerald-800"
+                      : "bg-zinc-900 text-zinc-300 border-zinc-800"
+                  }`}
+                >
+                  <span>Perícias:</span>
+                  <span>
+                    {(formData.trainedSkills || []).length} / {maxTrainedSkills}
+                  </span>
+                </div>
               </div>
-              <div
-                className={`text-xs font-mono font-bold px-2.5 py-1 rounded border flex items-center gap-1.5 ${
-                  (formData.trainedSkills || []).length === maxTrainedSkills
-                    ? "bg-emerald-950 text-emerald-400 border-emerald-800"
-                    : "bg-zinc-900 text-zinc-300 border-zinc-800"
-                }`}
-              >
-                <span>Perícias:</span>
-                <span>
-                  {(formData.trainedSkills || []).length} / {maxTrainedSkills}
-                </span>
-              </div>
-            </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2 pt-1">
-              {ECOS_SKILLS.map((sk) => {
-                const isTrained = (formData.trainedSkills || []).includes(sk.id);
-                return (
-                  <div
-                    key={sk.id}
-                    onClick={() => handleToggleSkill(sk.id)}
-                    className={`text-left p-2 rounded-lg border transition text-xs flex flex-col justify-between h-14 cursor-pointer select-none group relative ${
-                      isTrained
-                        ? "bg-red-950/60 border-red-700 text-red-200 shadow-sm"
-                        : "bg-zinc-900 border-zinc-800 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between w-full gap-1">
-                      <span className="font-semibold truncate text-[11px] flex-1" title={sk.name}>
-                        {sk.name}
-                      </span>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <span className="text-[9px] font-mono px-1 rounded bg-zinc-950 border border-zinc-800 text-zinc-500">{sk.attr}</span>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setActiveSkillModal(sk);
-                          }}
-                          className="text-zinc-500 hover:text-cyan-400 p-0.5 transition rounded hover:bg-zinc-800"
-                          title={`Ver descrição de ${sk.name}`}
-                        >
-                          <i className="fa-solid fa-circle-info text-[11px]"></i>
-                        </button>
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2 pt-1">
+                {ECOS_SKILLS.map((sk) => {
+                  const isTrained = (formData.trainedSkills || []).includes(sk.id);
+                  return (
+                    <div
+                      key={sk.id}
+                      onClick={() => handleToggleSkill(sk.id)}
+                      className={`text-left p-2 rounded-lg border transition text-xs flex flex-col justify-between h-14 cursor-pointer select-none group relative ${
+                        isTrained
+                          ? "bg-red-950/60 border-red-700 text-red-200 shadow-sm"
+                          : "bg-zinc-900 border-zinc-800 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between w-full gap-1">
+                        <span className="font-semibold truncate text-[11px] flex-1" title={sk.name}>
+                          {sk.name}
+                        </span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span className="text-[9px] font-mono px-1 rounded bg-zinc-950 border border-zinc-800 text-zinc-500">{sk.attr}</span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActiveSkillModal(sk);
+                            }}
+                            className="text-zinc-500 hover:text-cyan-400 p-0.5 transition rounded hover:bg-zinc-800"
+                            title={`Ver descrição de ${sk.name}`}
+                          >
+                            <i className="fa-solid fa-circle-info text-[11px]"></i>
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between w-full text-[10px] mt-1">
+                        <span className={isTrained ? "text-red-400 font-bold" : "text-zinc-500"}>{isTrained ? "+5 Treinado" : "+0 Base"}</span>
+                        <i className={`fa-solid ${isTrained ? "fa-check text-red-400" : "fa-plus text-zinc-600"}`}></i>
                       </div>
                     </div>
-                    <div className="flex items-center justify-between w-full text-[10px] mt-1">
-                      <span className={isTrained ? "text-red-400 font-bold" : "text-zinc-500"}>{isTrained ? "+5 Treinado" : "+0 Base"}</span>
-                      <i className={`fa-solid ${isTrained ? "fa-check text-red-400" : "fa-plus text-zinc-600"}`}></i>
-                    </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
-          </div>
           )}
 
           {/* 3. ESTATÍSTICAS DERIVADAS & COMBATE (ALINHAMENTO 100% CORRIGIDO) */}
           {isMonster ? (
-          <div className="bg-zinc-950/60 p-4 rounded-xl border border-amber-900/40 space-y-4">
-            <span className="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
-              <i className="fa-solid fa-dragon"></i> Criação rápida do monstro
-            </span>
-            <div className="flex items-center gap-3">
-              <label htmlFor="monster-preset" className="text-[11px] font-semibold text-zinc-400">
-                Ficha básica
-              </label>
-              <select
-                id="monster-preset"
-                defaultValue=""
-                onChange={(event) => {
-                  handleMonsterPreset(event.target.value);
-                  event.target.value = "";
-                }}
-                className="flex-1 max-w-md rounded-lg border border-amber-900/60 bg-zinc-900 px-3 py-2 text-xs text-amber-300 focus:border-amber-600 focus:outline-none"
-              >
-                <option value="">Selecionar modelo de zumbi...</option>
-                {MONSTER_PRESETS.map((preset) => (
-                  <option key={preset.id} value={preset.id}>
-                    {preset.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-              {[
-                ["for", "FOR"],
-                ["agi", "AGI"],
-                ["int", "INT"],
-                ["vig", "VIG"],
-                ["pre", "PRE"],
-              ].map(([key, label]) => (
-                <label key={key} className="text-center">
-                  <span className="block text-[10px] font-bold text-zinc-400 mb-1">{label}</span>
-                  <input
-                    type="number"
-                    min="-1"
-                    max="10"
-                    value={formData.attributes?.[key] ?? 1}
-                    onChange={(e) => setFormData((previous) => ({
-                      ...previous,
-                      attributes: { ...previous.attributes, [key]: parseInt(e.target.value) || 0 },
-                      baseAttributes: { ...previous.baseAttributes, [key]: parseInt(e.target.value) || 0 },
-                    }))}
-                    className="w-full bg-zinc-900 border border-zinc-800 rounded-lg py-2 text-center text-lg font-black text-amber-300 focus:border-amber-600 focus:outline-none"
-                  />
-                </label>
-              ))}
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {[
-                ["hpMax", "PV máximo", "text-emerald-400"],
-                ["defense", "Defesa", "text-blue-400"],
-                ["initBonus", "Iniciativa", "text-amber-400"],
-                ["movement", "Deslocamento", "text-cyan-400"],
-              ].map(([key, label, colorClass]) => (
-                <label key={key}>
-                  <span className={`block text-[10px] font-bold mb-1 ${colorClass}`}>{label}</span>
-                  <input
-                    type="number"
-                    min={key === "hpMax" || key === "defense" ? "1" : "0"}
-                    value={formData[key]}
-                    onChange={(e) => setFormData((previous) => ({ ...previous, [key]: parseInt(e.target.value) || 0 }))}
-                    className={`w-full bg-zinc-900 border border-zinc-800 rounded-lg py-2 text-center text-lg font-black ${colorClass} focus:outline-none`}
-                  />
-                </label>
-              ))}
-            </div>
-          </div>
-          ) : (
-          <div className="bg-zinc-950/60 p-4 rounded-xl border border-zinc-800 space-y-3">
-            <div className="flex flex-wrap justify-between items-center gap-2">
-              <span className="text-xs font-bold text-red-400 uppercase tracking-wider flex items-center gap-1.5">
-                <i className="fa-solid fa-heart-pulse"></i> 3. Estatísticas Derivadas & Combate
+            <div className="bg-zinc-950/60 p-4 rounded-xl border border-amber-900/40 space-y-4">
+              <span className="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+                <i className="fa-solid fa-dragon"></i> Criação rápida do monstro
               </span>
               <div className="flex items-center gap-3">
-                <label className="text-xs text-zinc-400 flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={formData.autoCalculate}
-                    onChange={(e) => {
-                      const checked = e.target.checked;
-                      setFormData((prev) => (checked ? applyAutoCalculations({ ...prev, autoCalculate: true }) : { ...prev, autoCalculate: false }));
-                    }}
-                    className="rounded border-zinc-700 bg-zinc-900 text-red-600 focus:ring-red-600"
-                  />
-                  Calcular automaticamente pelas regras
+                <label htmlFor="monster-preset" className="text-[11px] font-semibold text-zinc-400">
+                  Ficha básica
                 </label>
-                <button
-                  type="button"
-                  onClick={handleForceRecalculate}
-                  className="text-[11px] bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-2 py-0.5 rounded transition"
-                  title="Recalcular PV, PF, CA, Deslocamento e Iniciativa"
+                <select
+                  id="monster-preset"
+                  defaultValue=""
+                  onChange={(event) => {
+                    handleMonsterPreset(event.target.value);
+                    event.target.value = "";
+                  }}
+                  className="flex-1 max-w-md rounded-lg border border-amber-900/60 bg-zinc-900 px-3 py-2 text-xs text-amber-300 focus:border-amber-600 focus:outline-none"
                 >
-                  <i className="fa-solid fa-rotate me-1"></i> Recalcular
-                </button>
+                  <option value="">Selecionar modelo de zumbi...</option>
+                  {MONSTER_PRESETS.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                {[
+                  ["for", "FOR"],
+                  ["agi", "AGI"],
+                  ["int", "INT"],
+                  ["vig", "VIG"],
+                  ["pre", "PRE"],
+                ].map(([key, label]) => (
+                  <label key={key} className="text-center">
+                    <span className="block text-[10px] font-bold text-zinc-400 mb-1">{label}</span>
+                    <input
+                      type="number"
+                      min="-1"
+                      max="10"
+                      value={formData.attributes?.[key] ?? 1}
+                      onChange={(e) =>
+                        setFormData((previous) => ({
+                          ...previous,
+                          attributes: { ...previous.attributes, [key]: parseInt(e.target.value) || 0 },
+                          baseAttributes: { ...previous.baseAttributes, [key]: parseInt(e.target.value) || 0 },
+                        }))
+                      }
+                      className="w-full bg-zinc-900 border border-zinc-800 rounded-lg py-2 text-center text-lg font-black text-amber-300 focus:border-amber-600 focus:outline-none"
+                    />
+                  </label>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {[
+                  ["hpMax", "PV máximo", "text-emerald-400"],
+                  ["defense", "Defesa", "text-blue-400"],
+                  ["initBonus", "Iniciativa", "text-amber-400"],
+                  ["movement", "Deslocamento", "text-cyan-400"],
+                ].map(([key, label, colorClass]) => (
+                  <label key={key}>
+                    <span className={`block text-[10px] font-bold mb-1 ${colorClass}`}>{label}</span>
+                    <input
+                      type="number"
+                      min={key === "hpMax" || key === "defense" ? "1" : "0"}
+                      value={formData[key]}
+                      onChange={(e) => setFormData((previous) => ({ ...previous, [key]: parseInt(e.target.value) || 0 }))}
+                      className={`w-full bg-zinc-900 border border-zinc-800 rounded-lg py-2 text-center text-lg font-black ${colorClass} focus:outline-none`}
+                    />
+                  </label>
+                ))}
               </div>
             </div>
-
-            {/* Grid dos 6 campos de atributos derivados perfeitamente alinhados */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 items-end">
-              {/* Pontos de Vida (PV) */}
-              <div className="flex flex-col justify-end">
-                <div className="min-h-[38px] flex items-center justify-center text-center pb-1">
-                  <label className="text-[11px] font-bold text-emerald-400 leading-tight">
-                    PV Máx <span className="block text-[10px] text-zinc-400 font-normal">({selectedClassObj?.name || "Classe"} + VIG)</span>
+          ) : (
+            <div className="bg-zinc-950/60 p-4 rounded-xl border border-zinc-800 space-y-3">
+              <div className="flex flex-wrap justify-between items-center gap-2">
+                <span className="text-xs font-bold text-red-400 uppercase tracking-wider flex items-center gap-1.5">
+                  <i className="fa-solid fa-heart-pulse"></i> 3. Estatísticas Derivadas & Combate
+                </span>
+                <div className="flex items-center gap-3">
+                  <label className="text-xs text-zinc-400 flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={formData.autoCalculate}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setFormData((prev) =>
+                          checked ? applyAutoCalculations({ ...prev, autoCalculate: true }) : { ...prev, autoCalculate: false },
+                        );
+                      }}
+                      className="rounded border-zinc-700 bg-zinc-900 text-red-600 focus:ring-red-600"
+                    />
+                    Calcular automaticamente pelas regras
                   </label>
+                  <button
+                    type="button"
+                    onClick={handleForceRecalculate}
+                    className="text-[11px] bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-2 py-0.5 rounded transition"
+                    title="Recalcular PV, PF, CA, Deslocamento e Iniciativa"
+                  >
+                    <i className="fa-solid fa-rotate me-1"></i> Recalcular
+                  </button>
                 </div>
-                <input
-                  type="number"
-                  min="1"
-                  required
-                  value={formData.hpMax}
-                  onChange={(e) => setFormData({ ...formData, hpMax: parseInt(e.target.value) || 1, autoCalculate: false })}
-                  className="w-full bg-zinc-900/90 border border-zinc-800 rounded-xl py-2 text-center text-lg font-black text-emerald-400 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/40 focus:outline-none transition shadow-inner"
-                />
               </div>
 
-              {/* Pontos de Foco (PF) */}
-              <div className="flex flex-col justify-end">
-                <div className="min-h-[38px] flex items-center justify-center text-center pb-1">
-                  <label className="text-[11px] font-bold text-purple-400 leading-tight">
-                    PF Máx <span className="block text-[10px] text-zinc-400 font-normal">({selectedClassObj?.name || "Classe"} + PRE)</span>
-                  </label>
+              {/* Grid dos 6 campos de atributos derivados perfeitamente alinhados */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 items-end">
+                {/* Pontos de Vida (PV) */}
+                <div className="flex flex-col justify-end">
+                  <div className="min-h-[38px] flex items-center justify-center text-center pb-1">
+                    <label className="text-[11px] font-bold text-emerald-400 leading-tight">
+                      PV Máx <span className="block text-[10px] text-zinc-400 font-normal">({selectedClassObj?.name || "Classe"} + VIG)</span>
+                    </label>
+                  </div>
+                  <input
+                    type="number"
+                    min="1"
+                    required
+                    value={formData.hpMax}
+                    onChange={(e) => setFormData({ ...formData, hpMax: parseInt(e.target.value) || 1, autoCalculate: false })}
+                    className="w-full bg-zinc-900/90 border border-zinc-800 rounded-xl py-2 text-center text-lg font-black text-emerald-400 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500/40 focus:outline-none transition shadow-inner"
+                  />
                 </div>
-                <input
-                  type="number"
-                  min="0"
-                  required
-                  value={formData.resourceMax}
-                  onChange={(e) => setFormData({ ...formData, resourceMax: parseInt(e.target.value) || 0, autoCalculate: false })}
-                  className="w-full bg-zinc-900/90 border border-zinc-800 rounded-xl py-2 text-center text-lg font-black text-purple-400 focus:border-purple-500 focus:ring-1 focus:ring-purple-500/40 focus:outline-none transition shadow-inner"
-                />
-              </div>
 
-              {/* Defesa */}
-              <div className="flex flex-col justify-end">
-                <div className="min-h-[38px] flex items-center justify-center text-center pb-1">
-                  <label className="text-[11px] font-bold text-blue-400 leading-tight">
-                    Defesa
-                    <span className="block text-[9px] text-zinc-400 font-normal">
-                      {defenseBreakdown.base} + {defenseBreakdown.armor} armadura + {defenseBreakdown.agility} AGI
-                      {defenseBreakdown.classBonus ? ` + ${defenseBreakdown.classBonus} classe` : ""}
-                      {defenseBreakdown.raceBonus ? ` + ${defenseBreakdown.raceBonus} raça` : ""}
-                      {defenseBreakdown.vulnerablePenalty ? ` - ${defenseBreakdown.vulnerablePenalty} Vulnerável` : ""}
-                    </span>
-                  </label>
+                {/* Pontos de Foco (PF) */}
+                <div className="flex flex-col justify-end">
+                  <div className="min-h-[38px] flex items-center justify-center text-center pb-1">
+                    <label className="text-[11px] font-bold text-purple-400 leading-tight">
+                      PF Máx <span className="block text-[10px] text-zinc-400 font-normal">({selectedClassObj?.name || "Classe"} + PRE)</span>
+                    </label>
+                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    required
+                    value={formData.resourceMax}
+                    onChange={(e) => setFormData({ ...formData, resourceMax: parseInt(e.target.value) || 0, autoCalculate: false })}
+                    className="w-full bg-zinc-900/90 border border-zinc-800 rounded-xl py-2 text-center text-lg font-black text-purple-400 focus:border-purple-500 focus:ring-1 focus:ring-purple-500/40 focus:outline-none transition shadow-inner"
+                  />
                 </div>
-                <input
-                  type="number"
-                  min="1"
-                  required
-                  value={formData.defense}
-                  onChange={(e) => setFormData({ ...formData, defense: parseInt(e.target.value) || 5, autoCalculate: false })}
-                  className="w-full bg-zinc-900/90 border border-zinc-800 rounded-xl py-2 text-center text-lg font-black text-blue-400 focus:border-blue-500 focus:ring-1 focus:ring-blue-500/40 focus:outline-none transition shadow-inner"
-                />
-              </div>
 
-              {/* Humanidade */}
-              <div className="flex flex-col justify-end">
-                <div className="min-h-[38px] flex items-center justify-center text-center pb-1">
-                  <label className="text-[11px] font-bold text-pink-400 leading-tight">
-                    Humanidade <span className="block text-[10px] text-zinc-400 font-normal">(Máx: 20 ou 15)</span>
-                  </label>
+                {/* Defesa */}
+                <div className="flex flex-col justify-end">
+                  <div className="min-h-[38px] flex items-center justify-center text-center pb-1">
+                    <label className="text-[11px] font-bold text-blue-400 leading-tight">
+                      Defesa
+                      <span className="block text-[9px] text-zinc-400 font-normal">
+                        {defenseBreakdown.base} + {defenseBreakdown.armor} armadura + {defenseBreakdown.agility} AGI
+                        {defenseBreakdown.classBonus ? ` + ${defenseBreakdown.classBonus} classe` : ""}
+                        {defenseBreakdown.raceBonus ? ` + ${defenseBreakdown.raceBonus} raça` : ""}
+                        {defenseBreakdown.vulnerablePenalty ? ` - ${defenseBreakdown.vulnerablePenalty} Vulnerável` : ""}
+                      </span>
+                    </label>
+                  </div>
+                  <input
+                    type="number"
+                    min="1"
+                    required
+                    value={formData.defense}
+                    onChange={(e) => setFormData({ ...formData, defense: parseInt(e.target.value) || 5, autoCalculate: false })}
+                    className="w-full bg-zinc-900/90 border border-zinc-800 rounded-xl py-2 text-center text-lg font-black text-blue-400 focus:border-blue-500 focus:ring-1 focus:ring-blue-500/40 focus:outline-none transition shadow-inner"
+                  />
                 </div>
-                <input
-                  type="number"
-                  min="0"
-                  max="20"
-                  required
-                  value={formData.humanityMax}
-                  onChange={(e) => setFormData({ ...formData, humanityMax: parseInt(e.target.value) || 20 })}
-                  className="w-full bg-zinc-900/90 border border-zinc-800 rounded-xl py-2 text-center text-lg font-black text-pink-400 focus:border-pink-500 focus:ring-1 focus:ring-pink-500/40 focus:outline-none transition shadow-inner"
-                />
-              </div>
 
-              {/* Iniciativa */}
-              <div className="flex flex-col justify-end">
-                <div className="min-h-[38px] flex items-center justify-center text-center pb-1">
-                  <label className="text-[11px] font-bold text-amber-400 leading-tight">
-                    Iniciativa <span className="block text-[10px] text-zinc-400 font-normal">(AGI)</span>
-                  </label>
+                {/* Humanidade */}
+                <div className="flex flex-col justify-end">
+                  <div className="min-h-[38px] flex items-center justify-center text-center pb-1">
+                    <label className="text-[11px] font-bold text-pink-400 leading-tight">
+                      Humanidade <span className="block text-[10px] text-zinc-400 font-normal">(Máx: 20 ou 15)</span>
+                    </label>
+                  </div>
+                  <input
+                    type="number"
+                    min="0"
+                    max="20"
+                    required
+                    value={formData.humanityMax}
+                    onChange={(e) => setFormData({ ...formData, humanityMax: parseInt(e.target.value) || 20 })}
+                    className="w-full bg-zinc-900/90 border border-zinc-800 rounded-xl py-2 text-center text-lg font-black text-pink-400 focus:border-pink-500 focus:ring-1 focus:ring-pink-500/40 focus:outline-none transition shadow-inner"
+                  />
                 </div>
-                <input
-                  type="number"
-                  value={formData.initBonus}
-                  onChange={(e) => setFormData({ ...formData, initBonus: parseInt(e.target.value) || 0, autoCalculate: false })}
-                  className="w-full bg-zinc-900/90 border border-zinc-800 rounded-xl py-2 text-center text-lg font-black text-amber-400 focus:border-amber-500 focus:ring-1 focus:ring-amber-500/40 focus:outline-none transition shadow-inner"
-                />
-              </div>
 
-              {/* Deslocamento */}
-              <div className="flex flex-col justify-end">
-                <div className="min-h-[38px] flex items-center justify-center text-center pb-1">
-                  <label className="text-[11px] font-bold text-cyan-400 leading-tight">
-                    Deslocamento <span className="block text-[10px] text-zinc-400 font-normal">(6m + AGI)</span>
-                  </label>
+                {/* Iniciativa */}
+                <div className="flex flex-col justify-end">
+                  <div className="min-h-[38px] flex items-center justify-center text-center pb-1">
+                    <label className="text-[11px] font-bold text-amber-400 leading-tight">
+                      Iniciativa <span className="block text-[10px] text-zinc-400 font-normal">(AGI)</span>
+                    </label>
+                  </div>
+                  <input
+                    type="number"
+                    value={formData.initBonus}
+                    onChange={(e) => setFormData({ ...formData, initBonus: parseInt(e.target.value) || 0, autoCalculate: false })}
+                    className="w-full bg-zinc-900/90 border border-zinc-800 rounded-xl py-2 text-center text-lg font-black text-amber-400 focus:border-amber-500 focus:ring-1 focus:ring-amber-500/40 focus:outline-none transition shadow-inner"
+                  />
                 </div>
-                <input
-                  type="number"
-                  min="1"
-                  value={formData.movement}
-                  onChange={(e) => setFormData({ ...formData, movement: parseInt(e.target.value) || 6, autoCalculate: false })}
-                  className="w-full bg-zinc-900/90 border border-zinc-800 rounded-xl py-2 text-center text-lg font-black text-cyan-400 focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500/40 focus:outline-none transition shadow-inner"
-                />
+
+                {/* Deslocamento */}
+                <div className="flex flex-col justify-end">
+                  <div className="min-h-[38px] flex items-center justify-center text-center pb-1">
+                    <label className="text-[11px] font-bold text-cyan-400 leading-tight">
+                      Deslocamento <span className="block text-[10px] text-zinc-400 font-normal">(6m + AGI)</span>
+                    </label>
+                  </div>
+                  <input
+                    type="number"
+                    min="1"
+                    value={formData.movement}
+                    onChange={(e) => setFormData({ ...formData, movement: parseInt(e.target.value) || 6, autoCalculate: false })}
+                    className="w-full bg-zinc-900/90 border border-zinc-800 rounded-xl py-2 text-center text-lg font-black text-cyan-400 focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500/40 focus:outline-none transition shadow-inner"
+                  />
+                </div>
               </div>
             </div>
-          </div>
           )}
 
           {/* 4. ARMAS & ATAQUES */}
@@ -1423,6 +1430,77 @@ export default function CharacterModal() {
                   <button type="button" onClick={() => handleRemoveWeapon(idx)} className="text-zinc-500 hover:text-red-400 p-1" title="Remover Arma">
                     <i className="fa-solid fa-trash"></i>
                   </button>
+                  <div className="basis-full grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    <select
+                      aria-label={`Condição aplicada por ${w.name || "esta arma"}`}
+                      value={w.condition || ""}
+                      onChange={(e) => handleWeaponChange(idx, "condition", e.target.value)}
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-zinc-300"
+                    >
+                      <option value="">Sem condição</option>
+                      {ALL_CONDITIONS.map((condition) => (
+                        <option key={condition.name} value={condition.name}>
+                          {condition.name}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="flex gap-2">
+                      <select
+                        aria-label={`Dano elemental de ${w.name || "esta arma"}`}
+                        value={w.elementalDamageType || ""}
+                        onChange={(e) => {
+                          handleWeaponChange(idx, "elementalDamageType", e.target.value);
+                          if (e.target.value && !w.elementalDamageDice) {
+                            handleWeaponChange(idx, "elementalDamageDice", "1d4");
+                          }
+                        }}
+                        className="min-w-0 flex-1 bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-zinc-300"
+                      >
+                        <option value="">Sem dano elemental</option>
+                        {ELEMENTAL_DAMAGE_TYPES.map((damageType) => (
+                          <option key={damageType.id} value={damageType.id}>
+                            {damageType.name}
+                          </option>
+                        ))}
+                      </select>
+                      {w.elementalDamageType && (
+                        <input
+                          type="text"
+                          aria-label={`Dados de dano elemental de ${w.name || "esta arma"}`}
+                          placeholder="1d4"
+                          value={w.elementalDamageDice || ""}
+                          onChange={(e) => handleWeaponChange(idx, "elementalDamageDice", e.target.value)}
+                          className="w-20 bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-center font-mono text-zinc-200"
+                        />
+                      )}
+                    </div>
+                    <div className="flex gap-2">
+                      <select
+                        aria-label={`Buff aplicado por ${w.name || "esta arma"}`}
+                        value={w.buffEffectId || ""}
+                        onChange={(e) => handleWeaponChange(idx, "buffEffectId", e.target.value)}
+                        className="min-w-0 flex-1 bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-zinc-300"
+                      >
+                        <option value="">Sem buff</option>
+                        {WEAPON_BUFFS.map((effect) => (
+                          <option key={effect.id} value={effect.id}>
+                            {effect.name}
+                          </option>
+                        ))}
+                      </select>
+                      {w.buffEffectId && (
+                        <select
+                          aria-label={`Quem recebe o buff de ${w.name || "esta arma"}`}
+                          value={w.buffTarget || "attacker"}
+                          onChange={(e) => handleWeaponChange(idx, "buffTarget", e.target.value)}
+                          className="w-28 bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-zinc-300"
+                        >
+                          <option value="attacker">Atacante</option>
+                          <option value="target">Alvo</option>
+                        </select>
+                      )}
+                    </div>
+                  </div>
                 </div>
               ))}
             </div>
@@ -1431,44 +1509,48 @@ export default function CharacterModal() {
           {/* 5. Habilidades & Magias */}
           <div className={`bg-zinc-950/60 p-4 rounded-xl space-y-3 ${isMonster ? "border border-amber-950/40" : "border border-purple-950/40"}`}>
             <div className="flex flex-wrap justify-between items-center gap-2">
-              <span className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 ${isMonster ? "text-amber-400" : "text-purple-400"}`}>
+              <span
+                className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 ${isMonster ? "text-amber-400" : "text-purple-400"}`}
+              >
                 <i className={`fa-solid ${isMonster ? "fa-bolt" : "fa-wand-magic-sparkles"}`}></i>
                 {isMonster ? "5. Habilidades do Monstro" : "5. Habilidades & Magias"}
               </span>
               <div className="flex items-center gap-2">
                 {!isMonster && (
-                <select
-                  onChange={(e) => {
-                    if (!e.target.value) return;
-                    const preset = compendiumSpells.find((s) => s.name === e.target.value);
-                    if (preset) {
-                      handleAddSpell({
-                        name: preset.name,
-                        spellType: preset.spellType || "damage",
-                        hitBonus: preset.hitBonus || 0,
-                        dice: preset.dice || "1d20",
-                        baseDamage: preset.baseDamage || 0,
-                        cost: preset.cost ?? 1,
-                        condition: preset.condition || "",
-                      });
-                    }
-                    e.target.value = "";
-                  }}
-                  className="text-xs bg-zinc-900 border border-zinc-800 text-purple-300 rounded-lg px-2.5 py-1 focus:outline-none"
-                >
-                  <option value="">+ Adicionar Habilidade do Livro...</option>
-                  {compendiumSpells.map((s, idx) => (
-                    <option key={idx} value={s.name}>
-                      {s.name} ({s.cost} PF - {s.dice})
-                    </option>
-                  ))}
-                </select>
+                  <select
+                    onChange={(e) => {
+                      if (!e.target.value) return;
+                      const preset = compendiumSpells.find((s) => s.name === e.target.value);
+                      if (preset) {
+                        handleAddSpell({
+                          name: preset.name,
+                          spellType: preset.spellType || "damage",
+                          hitBonus: preset.hitBonus || 0,
+                          dice: preset.dice || "1d20",
+                          baseDamage: preset.baseDamage || 0,
+                          cost: preset.cost ?? 1,
+                          condition: preset.condition || "",
+                        });
+                      }
+                      e.target.value = "";
+                    }}
+                    className="text-xs bg-zinc-900 border border-zinc-800 text-purple-300 rounded-lg px-2.5 py-1 focus:outline-none"
+                  >
+                    <option value="">+ Adicionar Habilidade do Livro...</option>
+                    {compendiumSpells.map((s, idx) => (
+                      <option key={idx} value={s.name}>
+                        {s.name} ({s.cost} PF - {s.dice})
+                      </option>
+                    ))}
+                  </select>
                 )}
                 <button
                   type="button"
-                  onClick={() => handleAddSpell(isMonster
-                    ? { name: "", spellType: "damage", hitBonus: 0, dice: "1d6", baseDamage: 0, cost: 0, condition: "" }
-                    : undefined)}
+                  onClick={() =>
+                    handleAddSpell(
+                      isMonster ? { name: "", spellType: "damage", hitBonus: 0, dice: "1d6", baseDamage: 0, cost: 0, condition: "" } : undefined,
+                    )
+                  }
                   className={`text-xs font-bold px-2.5 py-1 rounded-lg transition ${
                     isMonster
                       ? "bg-amber-950 hover:bg-amber-900 text-amber-300 border border-amber-800/60"
@@ -1493,17 +1575,17 @@ export default function CharacterModal() {
                     />
                   </div>
                   {!isMonster && (
-                  <div className="w-20">
-                    <input
-                      type="number"
-                      min="0"
-                      placeholder="Custo PF"
-                      value={s.cost}
-                      onChange={(e) => handleSpellChange(idx, "cost", parseInt(e.target.value) || 0)}
-                      className="w-full bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-purple-400 font-bold text-center"
-                      title="Custo em Pontos de Foco (PF)"
-                    />
-                  </div>
+                    <div className="w-20">
+                      <input
+                        type="number"
+                        min="0"
+                        placeholder="Custo PF"
+                        value={s.cost}
+                        onChange={(e) => handleSpellChange(idx, "cost", parseInt(e.target.value) || 0)}
+                        className="w-full bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-purple-400 font-bold text-center"
+                        title="Custo em Pontos de Foco (PF)"
+                      />
+                    </div>
                   )}
                   <div className="w-24">
                     <input
@@ -1540,154 +1622,155 @@ export default function CharacterModal() {
 
           {/* 6. ITENS CONSUMÍVEIS */}
           {!isMonster && (
-          <div className="bg-zinc-950/60 p-4 rounded-xl border border-emerald-950/40 space-y-3">
-            <div className="flex flex-wrap justify-between items-center gap-2">
-              <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
-                <i className="fa-solid fa-flask"></i> 6. Itens Consumíveis (Inventário)
-              </span>
-              <div className="flex items-center gap-2">
-                <select
-                  onChange={(e) => {
-                    if (!e.target.value) return;
-                    const preset = compendiumConsumables.find((c) => (c.nome || c.name) === e.target.value);
-                    if (preset) {
-                      handleAddConsumable({
-                        name: preset.nome || preset.name,
-                        quantity: preset.limiteCarga || preset.quantidade || 1,
-                        effectType: preset.tipoEfeito || preset.effectType || "heal",
-                        value: preset.valor || preset.value || "50",
-                        conditionTarget: preset.condicaoAlvo || preset.conditionTarget || "",
-                      });
-                    }
-                    e.target.value = "";
-                  }}
-                  className="text-xs bg-zinc-900 border border-zinc-800 text-emerald-300 rounded-lg px-2.5 py-1 focus:outline-none"
-                >
-                  <option value="">+ Adicionar Consumível do Livro...</option>
-                  {compendiumConsumables.map((c, idx) => (
-                    <option key={idx} value={c.nome || c.name}>
-                      {c.nome || c.name} ({c.preco || c.price || ""} | Carga: {c.limiteCarga || c.quantity || 1})
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() => handleAddConsumable()}
-                  className="text-xs bg-emerald-950 hover:bg-emerald-900 text-emerald-300 border border-emerald-800/60 font-bold px-2.5 py-1 rounded-lg transition"
-                >
-                  <i className="fa-solid fa-plus me-1"></i> Novo Item
-                </button>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              {formData.consumables.map((c, idx) => (
-                <div key={idx} className="bg-zinc-900 p-2.5 rounded-xl border border-zinc-800 flex flex-wrap items-center gap-2 text-xs">
-                  <div className="flex-1 min-w-[140px]">
-                    <input
-                      type="text"
-                      placeholder="Nome do Item"
-                      value={c.name}
-                      onChange={(e) => handleConsumableChange(idx, "name", e.target.value)}
-                      className="w-full bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-zinc-200"
-                    />
-                  </div>
-                  <div className="w-16">
-                    <input
-                      type="number"
-                      min="1"
-                      placeholder="Qtd"
-                      value={c.quantity}
-                      onChange={(e) => handleConsumableChange(idx, "quantity", parseInt(e.target.value) || 1)}
-                      className="w-full bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-emerald-400 font-bold text-center"
-                      title="Quantidade"
-                    />
-                  </div>
-                  <div className="w-24">
-                    <select
-                      value={c.effectType || "heal"}
-                      onChange={(e) => handleConsumableChange(idx, "effectType", e.target.value)}
-                      className="w-full bg-zinc-950 border border-zinc-800 rounded px-1.5 py-1 text-zinc-300"
-                    >
-                      <option value="heal">Cura PV</option>
-                      <option value="mana">Restaura PF</option>
-                      <option value="cure_condition">Cura Status</option>
-                      <option value="buff">Bônus</option>
-                    </select>
-                  </div>
-                  <div className="w-24">
-                    <input
-                      type="text"
-                      placeholder="Valor (50 ou 1d8)"
-                      value={c.value}
-                      onChange={(e) => handleConsumableChange(idx, "value", e.target.value)}
-                      className="w-full bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-center text-zinc-200 font-mono"
-                    />
-                  </div>
+            <div className="bg-zinc-950/60 p-4 rounded-xl border border-emerald-950/40 space-y-3">
+              <div className="flex flex-wrap justify-between items-center gap-2">
+                <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
+                  <i className="fa-solid fa-flask"></i> 6. Itens Consumíveis (Inventário)
+                </span>
+                <div className="flex items-center gap-2">
+                  <select
+                    onChange={(e) => {
+                      if (!e.target.value) return;
+                      const preset = compendiumConsumables.find((c) => (c.nome || c.name) === e.target.value);
+                      if (preset) {
+                        handleAddConsumable({
+                          name: preset.nome || preset.name,
+                          quantity: preset.limiteCarga || preset.quantidade || 1,
+                          effectType: preset.tipoEfeito || preset.effectType || "heal",
+                          value: preset.valor || preset.value || "50",
+                          conditionTarget: preset.condicaoAlvo || preset.conditionTarget || "",
+                        });
+                      }
+                      e.target.value = "";
+                    }}
+                    className="text-xs bg-zinc-900 border border-zinc-800 text-emerald-300 rounded-lg px-2.5 py-1 focus:outline-none"
+                  >
+                    <option value="">+ Adicionar Consumível do Livro...</option>
+                    {compendiumConsumables.map((c, idx) => (
+                      <option key={idx} value={c.nome || c.name}>
+                        {c.nome || c.name} ({c.preco || c.price || ""} | Carga: {c.limiteCarga || c.quantity || 1})
+                      </option>
+                    ))}
+                  </select>
                   <button
                     type="button"
-                    onClick={() => handleRemoveConsumable(idx)}
-                    className="text-zinc-500 hover:text-red-400 p-1"
-                    title="Remover Item"
+                    onClick={() => handleAddConsumable()}
+                    className="text-xs bg-emerald-950 hover:bg-emerald-900 text-emerald-300 border border-emerald-800/60 font-bold px-2.5 py-1 rounded-lg transition"
                   >
-                    <i className="fa-solid fa-trash"></i>
+                    <i className="fa-solid fa-plus me-1"></i> Novo Item
                   </button>
                 </div>
-              ))}
-            </div>
-          </div>
+              </div>
 
+              <div className="space-y-2">
+                {formData.consumables.map((c, idx) => (
+                  <div key={idx} className="bg-zinc-900 p-2.5 rounded-xl border border-zinc-800 flex flex-wrap items-center gap-2 text-xs">
+                    <div className="flex-1 min-w-[140px]">
+                      <input
+                        type="text"
+                        placeholder="Nome do Item"
+                        value={c.name}
+                        onChange={(e) => handleConsumableChange(idx, "name", e.target.value)}
+                        className="w-full bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-zinc-200"
+                      />
+                    </div>
+                    <div className="w-16">
+                      <input
+                        type="number"
+                        min="1"
+                        placeholder="Qtd"
+                        value={c.quantity}
+                        onChange={(e) => handleConsumableChange(idx, "quantity", parseInt(e.target.value) || 1)}
+                        className="w-full bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-emerald-400 font-bold text-center"
+                        title="Quantidade"
+                      />
+                    </div>
+                    <div className="w-24">
+                      <select
+                        value={c.effectType || "heal"}
+                        onChange={(e) => handleConsumableChange(idx, "effectType", e.target.value)}
+                        className="w-full bg-zinc-950 border border-zinc-800 rounded px-1.5 py-1 text-zinc-300"
+                      >
+                        <option value="heal">Cura PV</option>
+                        <option value="mana">Restaura PF</option>
+                        <option value="cure_condition">Cura Status</option>
+                        <option value="buff">Bônus</option>
+                      </select>
+                    </div>
+                    <div className="w-24">
+                      <input
+                        type="text"
+                        placeholder="Valor (50 ou 1d8)"
+                        value={c.value}
+                        onChange={(e) => handleConsumableChange(idx, "value", e.target.value)}
+                        className="w-full bg-zinc-950 border border-zinc-800 rounded px-2 py-1 text-center text-zinc-200 font-mono"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveConsumable(idx)}
+                      className="text-zinc-500 hover:text-red-400 p-1"
+                      title="Remover Item"
+                    >
+                      <i className="fa-solid fa-trash"></i>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
           )}
           {/* 7. PASSIVAS & NOTAS */}
           {!isMonster && (
-          <div className={`grid grid-cols-1 gap-4 ${isMonster ? "" : "md:grid-cols-2"}`}>
-            <div>
-              <div className="flex justify-between items-center mb-1">
-                <label className="block text-xs font-semibold text-zinc-300">
-                  <i className="fa-solid fa-shield-halved text-emerald-400 me-1"></i> Habilidades Passivas (Raça, Classe & Divindade)
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setFormData((prev) => ({
-                    ...prev,
-                    passiveEffects: buildPassiveEffectList(prev.race, prev.characterClass, prev.god, prev.lineage),
-                  }))}
-                  className="text-[10px] text-emerald-400 hover:text-emerald-300 underline"
-                >
-                  Atualizar efeitos
-                </button>
-              </div>
-              <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-                {(Array.isArray(formData.passiveEffects) ? formData.passiveEffects : []).map((passive, idx) => (
-                  <div key={`${passive.source}-${passive.name}-${idx}`} className="bg-zinc-950 border border-zinc-800 rounded-lg p-2.5">
-                    <div className="flex items-center justify-between gap-2 mb-1">
-                      <span className="text-xs font-bold text-zinc-200">{passive.name}</span>
-                      <span className="text-[9px] uppercase tracking-wide text-emerald-400 bg-emerald-950/40 border border-emerald-900/50 px-1.5 py-0.5 rounded">
-                        {passive.source}
-                      </span>
+            <div className={`grid grid-cols-1 gap-4 ${isMonster ? "" : "md:grid-cols-2"}`}>
+              <div>
+                <div className="flex justify-between items-center mb-1">
+                  <label className="block text-xs font-semibold text-zinc-300">
+                    <i className="fa-solid fa-shield-halved text-emerald-400 me-1"></i> Habilidades Passivas (Raça, Classe & Divindade)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        passiveEffects: buildPassiveEffectList(prev.race, prev.characterClass, prev.god, prev.lineage),
+                      }))
+                    }
+                    className="text-[10px] text-emerald-400 hover:text-emerald-300 underline"
+                  >
+                    Atualizar efeitos
+                  </button>
+                </div>
+                <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                  {(Array.isArray(formData.passiveEffects) ? formData.passiveEffects : []).map((passive, idx) => (
+                    <div key={`${passive.source}-${passive.name}-${idx}`} className="bg-zinc-950 border border-zinc-800 rounded-lg p-2.5">
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="text-xs font-bold text-zinc-200">{passive.name}</span>
+                        <span className="text-[9px] uppercase tracking-wide text-emerald-400 bg-emerald-950/40 border border-emerald-900/50 px-1.5 py-0.5 rounded">
+                          {passive.source}
+                        </span>
+                      </div>
+                      <p className="text-[11px] leading-relaxed text-zinc-400">{passive.effect}</p>
                     </div>
-                    <p className="text-[11px] leading-relaxed text-zinc-400">{passive.effect}</p>
-                  </div>
-                ))}
-                {(!Array.isArray(formData.passiveEffects) || formData.passiveEffects.length === 0) && (
-                  <p className="text-xs text-zinc-500 italic">Nenhuma habilidade passiva definida.</p>
-                )}
+                  ))}
+                  {(!Array.isArray(formData.passiveEffects) || formData.passiveEffects.length === 0) && (
+                    <p className="text-xs text-zinc-500 italic">Nenhuma habilidade passiva definida.</p>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-zinc-300 mb-1">
+                  <i className="fa-solid fa-book text-zinc-400 me-1"></i> Equipamentos / Moedas (EC) / Lore
+                </label>
+                <textarea
+                  rows={4}
+                  value={formData.notes}
+                  onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
+                  placeholder="Ex: Começa com 200 EC. Acessórios equipados, votos de honra..."
+                  className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2.5 text-xs text-zinc-200 focus:border-red-600 focus:outline-none resize-none"
+                ></textarea>
               </div>
             </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-zinc-300 mb-1">
-                <i className="fa-solid fa-book text-zinc-400 me-1"></i> Equipamentos / Moedas (EC) / Lore
-              </label>
-              <textarea
-                rows={4}
-                value={formData.notes}
-                onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-                placeholder="Ex: Começa com 200 EC. Acessórios equipados, votos de honra..."
-                className="w-full bg-zinc-950 border border-zinc-800 rounded-lg p-2.5 text-xs text-zinc-200 focus:border-red-600 focus:outline-none resize-none"
-              ></textarea>
-            </div>
-          </div>
           )}
 
           {/* Botões do Rodapé */}

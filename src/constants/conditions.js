@@ -99,6 +99,17 @@ export const POSITIVE_EFFECTS = [
   },
 ];
 
+export const WEAPON_BUFFS = [
+  ...POSITIVE_EFFECTS,
+  {
+    id: "cura-simples",
+    name: "Cura Simples (+1d4 PV)",
+    description: "Restaura 1d4 PV ao destinatário.",
+    healDice: "1d4",
+    isNegative: false,
+  },
+];
+
 export function getConditionColor(name) {
   const normalized = normalizeConditionName(name);
   const match = ALL_CONDITIONS.find((condition) => normalizeConditionName(condition.name) === normalized);

@@ -15,8 +15,9 @@ import {
   getArmorRules,
   getArmorAdjustedStats,
 } from '../constants/rules.js';
-import { getCanonicalConditionName, normalizeConditionName } from '../constants/conditions.js';
+import { ALL_CONDITIONS, getCanonicalConditionName, normalizeConditionName, WEAPON_BUFFS } from '../constants/conditions.js';
 import { CONSUMABLE_PRESETS, SPELL_PRESETS } from '../constants/presets.js';
+import { ELEMENTAL_DAMAGE_TYPES } from '../constants/weaponEffects.js';
 
 const CombatContext = createContext(null);
 
@@ -1351,6 +1352,22 @@ export function CombatProvider({ children }) {
     const target = targetInstanceId ? combat.combatants.find(i => i.instanceId === targetInstanceId) : null;
     const currentTime = formatTime();
     const spellId = getSpellId(spell);
+    const weaponCondition = type === 'weapon'
+      ? ALL_CONDITIONS.find((condition) => normalizeConditionName(condition.name) === normalizeConditionName(weapon.condition))?.name
+      : '';
+    if (type === 'weapon' && weapon.elementalDamageType) {
+      const elementalDiceMatch = String(weapon.elementalDamageDice || '').trim().match(/^(\d+)d(\d+)$/i);
+      if (
+        !elementalDiceMatch
+        || Number(elementalDiceMatch[1]) < 1
+        || Number(elementalDiceMatch[1]) > 100
+        || Number(elementalDiceMatch[2]) < 1
+        || Number(elementalDiceMatch[2]) > 1000
+      ) {
+        showToast(`Configure os dados de dano elemental de ${weapon.name || 'esta arma'} (ex.: 1d4).`, 'error');
+        return;
+      }
+    }
     if (type === 'spell' && spell?.isCombatAbility && spell.spellType === 'damage' && !target) {
       showToast('Escolha um alvo para usar esta habilidade.', 'error');
       return;
@@ -1362,6 +1379,54 @@ export function CombatProvider({ children }) {
           ? applyActiveEffect(combatant, effect)
           : combatant),
       }));
+    };
+    const restoreHp = (instanceId, amount) => {
+      setCombat((prev) => ({
+        ...prev,
+        combatants: prev.combatants.map((combatant) => {
+          if (combatant.instanceId !== instanceId) return combatant;
+          const healed = {
+            ...combatant,
+            hpCurrent: Math.min(combatant.hpMax, (combatant.hpCurrent || 0) + amount),
+          };
+          return healed.hpCurrent > 0
+            ? { ...removeCondition(healed, 'caido'), stabilized: false }
+            : healed;
+        }),
+      }));
+    };
+    const applyWeaponBuff = (buffEffectId, recipientType, weaponName, attacker, target) => {
+      const effect = WEAPON_BUFFS.find((candidate) => candidate.id === buffEffectId);
+      const recipient = recipientType === 'target' ? target : attacker;
+      if (!effect || !recipient) return;
+
+      if (effect.healDice) {
+        const healMatch = effect.healDice.match(/^(\d+)d(\d+)$/i);
+        if (!healMatch) {
+          showToast(`Os dados de cura de ${effect.name} são inválidos.`, 'error');
+          return;
+        }
+        const rolls = rollDamageDice(parseInt(healMatch[1]), parseInt(healMatch[2]));
+        const healedAmount = rolls.reduce((sum, roll) => sum + roll, 0);
+        restoreHp(recipient.instanceId, healedAmount);
+        addFeedEvent({
+          type: 'condition',
+          title: `Cura pela arma: ${recipient.name}`,
+          badge: `+${healedAmount} PV`,
+          badgeColor: 'bg-emerald-950 text-emerald-300 border-emerald-800',
+          detail: `${attacker.name} acertou com ${weaponName}; ${recipient.name} recuperou ${healedAmount} PV (${effect.name}).`,
+        });
+        return;
+      }
+
+      addCombatEffect(recipient.instanceId, { ...effect });
+      addFeedEvent({
+        type: 'condition',
+        title: `Efeito de arma: ${recipient.name}`,
+        badge: effect.name,
+        badgeColor: 'bg-emerald-950 text-emerald-300 border-emerald-800',
+        detail: `${attacker.name} acertou com ${weaponName}; ${recipient.name} recebeu ${effect.name}.`,
+      });
     };
     const isConditionCureSpell = type === 'spell'
       && spellId === 'toque-purificador';
@@ -1531,6 +1596,19 @@ export function CombatProvider({ children }) {
       const counterHits = counterRoll.isCritSuccess
         || (!counterRoll.isCritFail && counterRoll.total >= counterDefense);
       const counterWildShape = (target.activeEffects || []).some((effect) => effect.id === 'forma-selvagem');
+      const counterElementalDiceMatch = counterWeapon.elementalDamageType
+        ? String(counterWeapon.elementalDamageDice || '').trim().match(/^(\d+)d(\d+)$/i)
+        : null;
+      if (counterWeapon.elementalDamageType && (
+        !counterElementalDiceMatch
+        || Number(counterElementalDiceMatch[1]) < 1
+        || Number(counterElementalDiceMatch[1]) > 100
+        || Number(counterElementalDiceMatch[2]) < 1
+        || Number(counterElementalDiceMatch[2]) > 1000
+      )) {
+        showToast(`Configure os dados de dano elemental de ${counterWeapon.name || 'esta arma'} (ex.: 1d4).`, 'error');
+        return;
+      }
       const counterDiceMatch = (counterWildShape ? '2d12' : (counterWeapon.dice || '1d6')).match(/(\d+)d(\d+)/i);
       const counterDamageRolls = counterDiceMatch
         ? rollDamageDice(
@@ -1544,12 +1622,24 @@ export function CombatProvider({ children }) {
         + (counterWildShape ? 0 : (counterWeapon.baseDamage || 0) + counterClassBonus)
         + getActiveEffectValue(target, 'damageBonus')
         + getActiveEffectValue(target, 'meleeDamageBonus'));
-      const counterDamageAfterResistance = Math.max(
-        0,
-        counterDamage - getPhysicalResistance(actor)
-      );
+      const counterElementalDamageRolls = counterElementalDiceMatch
+        ? rollDamageDice(
+            parseInt(counterElementalDiceMatch[1]),
+            parseInt(counterElementalDiceMatch[2]),
+            counterRoll.isCritSuccess
+          )
+        : [];
+      const counterElementalDamage = counterElementalDamageRolls.reduce((sum, roll) => sum + roll, 0);
+      const counterPhysicalResistance = getPhysicalResistance(actor);
+      const counterPhysicalResistanceApplied = Math.min(counterDamage, counterPhysicalResistance);
+      const counterDamageAfterResistance = Math.max(0, counterDamage - counterPhysicalResistanceApplied)
+        + counterElementalDamage;
+      const counterElementalDamageName = ELEMENTAL_DAMAGE_TYPES
+        .find((damageType) => damageType.id === counterWeapon.elementalDamageType)?.name;
+      const counterWeaponCondition = ALL_CONDITIONS
+        .find((condition) => normalizeConditionName(condition.name) === normalizeConditionName(counterWeapon.condition))?.name;
       const counterResultText = counterHits
-        ? `Acertou ${actor.name} (${counterRoll.total} vs Defesa ${counterDefense}) e causou ${counterDamageAfterResistance} de dano${counterDamageAfterResistance !== counterDamage ? ` após Resistência física (${getPhysicalResistance(actor)})` : ''}.`
+        ? `Acertou ${actor.name} (${counterRoll.total} vs Defesa ${counterDefense}) e causou ${counterDamageAfterResistance} de dano${counterPhysicalResistanceApplied ? ` após Resistência física (${counterPhysicalResistanceApplied})` : ''}${counterElementalDamage ? `, incluindo ${counterElementalDamage} de dano ${counterElementalDamageName || 'elemental'}` : ''}.`
         : `Errou ${actor.name} (${counterRoll.total} vs Defesa ${counterDefense}).`;
 
       addDiceLog({
@@ -1571,7 +1661,11 @@ export function CombatProvider({ children }) {
         detail: `Arma: **${counterWeapon.name}**\nTeste: ${counterRoll.formulaText}\n${counterResultText}`,
       });
       if (counterHits) {
-        alterHp(actor.instanceId, -counterDamage, 'physical');
+        alterHp(actor.instanceId, -counterDamageAfterResistance, 'untyped');
+        if (counterWeaponCondition) applyCondition(actor.instanceId, counterWeaponCondition);
+        if (counterWeapon.buffEffectId) {
+          applyWeaponBuff(counterWeapon.buffEffectId, counterWeapon.buffTarget, counterWeapon.name, target, actor);
+        }
         showToast(`↩️ ${target.name} contra-atacou ${actor.name} e causou ${counterDamageAfterResistance} de dano!`);
       } else {
         showToast(`↩️ ${target.name} tentou contra-atacar, mas errou ${actor.name}.`, 'error');
@@ -1651,8 +1745,17 @@ export function CombatProvider({ children }) {
       const classDmgBonus = actor.type !== 'Monstro' && actor.characterClass === 'Combatente' ? 2 : 0; // Livro p. 9: Combatente recebe +2 no dano de ataques físicos
       const effectDamageBonus = getActiveEffectValue(actor, 'damageBonus')
         + (!isRanged ? getActiveEffectValue(actor, 'meleeDamageBonus') : 0);
-      let totalDamage = Math.max(0, diceSum + (wildShape ? 0 : baseDmg + classDmgBonus) + effectDamageBonus);
+      let physicalDamage = Math.max(0, diceSum + (wildShape ? 0 : baseDmg + classDmgBonus) + effectDamageBonus);
+      const elementalDiceMatch = weapon.elementalDamageType
+        ? String(weapon.elementalDamageDice || '').trim().match(/^(\d+)d(\d+)$/i)
+        : null;
+      const elementalDamageRolls = elementalDiceMatch
+        ? rollDamageDice(parseInt(elementalDiceMatch[1]), parseInt(elementalDiceMatch[2]), rollResult.isCritSuccess)
+        : [];
+      let elementalDamage = elementalDamageRolls.reduce((sum, roll) => sum + roll, 0);
+      let totalDamage = physicalDamage + elementalDamage;
       let blockReduction = 0;
+      const weaponBuff = WEAPON_BUFFS.find((effect) => effect.id === weapon.buffEffectId);
 
       let hitResultText = "";
       let isHit = true;
@@ -1688,7 +1791,10 @@ export function CombatProvider({ children }) {
 
         if (isHit && activeDefense === 'bloqueio') {
           blockReduction = (target.trainedSkills || []).includes('fortitude') ? 5 : 3;
-          totalDamage = Math.max(0, totalDamage - blockReduction);
+          const physicalBlockReduction = Math.min(physicalDamage, blockReduction);
+          physicalDamage -= physicalBlockReduction;
+          elementalDamage = Math.max(0, elementalDamage - (blockReduction - physicalBlockReduction));
+          totalDamage = physicalDamage + elementalDamage;
           hitResultText += ` [Bloqueio reduziu dano em -${blockReduction}]`;
         }
       }
@@ -1696,19 +1802,28 @@ export function CombatProvider({ children }) {
       let logText = `⚔️ **${actor.name}** atacou **${target ? target.name : 'sem alvo'}** com *${weapon.name}* (Atributo ${attrKey.toUpperCase()}: ${attrVal}${useExtraEffort ? ' [Esforço Extra: +1d20]' : ''}).\n`;
       logText += `🎯 **Rolagem de Ataque:** ${rollResult.formulaText}${hitResultText}\n`;
       
+      const physicalResistance = target && isHit ? getPhysicalResistance(target) : 0;
+      const physicalResistanceApplied = Math.min(physicalDamage, physicalResistance);
+      const damageAfterResistance = target && !isHit
+        ? 0
+        : Math.max(0, physicalDamage - physicalResistanceApplied) + elementalDamage;
+      const elementalDamageName = ELEMENTAL_DAMAGE_TYPES.find((damageType) => damageType.id === weapon.elementalDamageType)?.name;
       const dmgBonusStr = (wildShape ? ' (Forma Selvagem 2d12)' : '')
         + (baseDmg && !wildShape ? `+ ${baseDmg}` : '')
         + (classDmgBonus && !wildShape ? ` + ${classDmgBonus} (Combatente)` : '')
         + (effectDamageBonus ? ` ${effectDamageBonus > 0 ? '+' : ''}${effectDamageBonus} (efeitos)` : '');
-      const physicalResistance = target && isHit ? getPhysicalResistance(target) : 0;
-      const damageAfterResistance = Math.max(0, totalDamage - physicalResistance);
-      const damageRollDisplay = `[${damageRolls.join(', ')}]${rollResult.isCritSuccess ? ' (crítico: dano máximo)' : ''}${wildShape ? ' (Forma Selvagem: 2d12)' : ''}`;
+      const damageNotes = [
+        elementalDamageRolls.length ? `${elementalDamage} dano ${elementalDamageName || 'elemental'} após bloqueio` : null,
+        blockReduction ? `Bloqueio -${blockReduction}` : null,
+        physicalResistanceApplied ? `Resistência física -${physicalResistanceApplied} no dano físico` : null,
+      ].filter(Boolean).join('; ');
+      const damageRollDisplay = `[${damageRolls.join(', ')}]${rollResult.isCritSuccess ? ' (crítico: dano máximo)' : ''}${wildShape ? ' (Forma Selvagem: 2d12)' : ''}${elementalDamageRolls.length ? ` + [${elementalDamageRolls.join(', ')}] ${elementalDamageName || 'elemental'}` : ''}`;
       const damageCalculation = target && !isHit
         ? 'Ataque errou: 0 de dano.'
-        : `Dano: ${damageRollDisplay}${baseDmg && !wildShape ? ` + ${baseDmg} (arma)` : ''}${classDmgBonus && !wildShape ? ` + ${classDmgBonus} (Combatente)` : ''}${effectDamageBonus ? ` ${effectDamageBonus > 0 ? '+' : '-'} ${Math.abs(effectDamageBonus)} (efeitos)` : ''}${blockReduction ? ` - ${blockReduction} (Bloqueio)` : ''}${physicalResistance ? ` - ${physicalResistance} (Resistência física)` : ''} = ${damageAfterResistance}.`;
+        : `Dano: ${damageRollDisplay}${baseDmg && !wildShape ? ` + ${baseDmg} (arma)` : ''}${classDmgBonus && !wildShape ? ` + ${classDmgBonus} (Combatente)` : ''}${effectDamageBonus ? ` ${effectDamageBonus > 0 ? '+' : '-'} ${Math.abs(effectDamageBonus)} (efeitos)` : ''}${blockReduction ? `; Bloqueio: -${blockReduction}` : ''}${physicalResistanceApplied ? `; Resistência física: -${physicalResistanceApplied} (aplicada somente ao dano físico)` : ''}; total final: ${damageAfterResistance}.`;
       if (!target || isHit) {
         const maximumDamageLabel = rollResult.isCritSuccess ? ' (Dano máximo)' : '';
-        logText += `💥 **Dano:** [${damageRolls.join(', ')}]${maximumDamageLabel} ${dmgBonusStr}${physicalResistance ? ` - ${physicalResistance} Resistência física` : ''} = **${damageAfterResistance}** de Dano`;
+        logText += `💥 **Dano:** [${damageRolls.join(', ')}]${maximumDamageLabel} ${dmgBonusStr}${damageNotes ? ` (${damageNotes})` : ''} = **${damageAfterResistance}** de Dano`;
       } else {
         logText += `🛡️ **Dano:** Nulo (Ataque bloqueado pela Defesa ${target.defense ?? 10})`;
       }
@@ -1730,7 +1845,7 @@ export function CombatProvider({ children }) {
         badgeColor: rollResult.isCritSuccess 
           ? 'bg-amber-950 text-amber-300 border-amber-600'
           : (isHit ? 'bg-emerald-950 text-emerald-400 border-emerald-800' : 'bg-red-950 text-red-400 border-red-800'),
-        detail: `Teste (${attrKey.toUpperCase()}: ${attrVal}): ${rollResult.formulaText} ${isHit ? '(Superou Defesa ' + (target ? target.defense : 10) + ')' : '(Errou Defesa ' + (target ? target.defense : 10) + ')'}`,
+        detail: `Teste (${attrKey.toUpperCase()}: ${attrVal}): ${rollResult.formulaText} ${isHit ? '(Superou Defesa ' + (target ? target.defense : 10) + ')' : '(Errou Defesa ' + (target ? target.defense : 10) + ')'}${target && isHit && weaponCondition ? `\nCondição aplicada: ${weaponCondition}.` : ''}${target && isHit && weaponBuff ? `\nBuff aplicado: ${weaponBuff.name}.` : ''}${target && isHit && elementalDamageRolls.length ? `\nDano elemental adicional: ${elementalDamage} (${elementalDamageName || 'elemental'}).` : ''}`,
         reference: {
           name: weapon.name,
           kind: 'weapon',
@@ -1739,7 +1854,11 @@ export function CombatProvider({ children }) {
       });
 
       if (target && isHit) {
-        alterHp(target.instanceId, -totalDamage, 'physical');
+        alterHp(target.instanceId, -damageAfterResistance, 'untyped');
+        if (weaponCondition) applyCondition(target.instanceId, weaponCondition);
+        if (weapon.buffEffectId) {
+          applyWeaponBuff(weapon.buffEffectId, weapon.buffTarget, weapon.name, actor, target);
+        }
         showToast(rollResult.isCritSuccess 
           ? `💥 CRÍTICO! ${actor.name} acertou ${target.name} com ${damageAfterResistance} de dano!`
           : `💥 ${actor.name} acertou ${target.name} causando ${damageAfterResistance} de dano!`
