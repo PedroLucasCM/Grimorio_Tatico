@@ -3,9 +3,15 @@ import { useCharacters } from '../../context/CharacterContext.jsx';
 import { useProfiles } from '../../context/ProfileContext.jsx';
 import { ECOS_GODS, getArmorAdjustedStats } from '../../constants/rules.js';
 
-export default function CharacterCard({ character }) {
-  const { openModal, openViewModal, duplicateCharacter, deleteCharacter } = useCharacters();
-  const { profiles } = useProfiles();
+export default function CharacterCard({ character, restricted = false }) {
+  const {
+    openModal,
+    openViewModal,
+    duplicateCharacter,
+    deleteCharacter,
+    toggleCharacterSharing,
+  } = useCharacters();
+  const { profiles, isMaster } = useProfiles();
 
   let badgeStyle = 'bg-red-950 text-red-400 border-red-800';
   if (character.type === 'Jogador') badgeStyle = 'bg-blue-950 text-blue-400 border-blue-800';
@@ -22,16 +28,18 @@ export default function CharacterCard({ character }) {
 
   return (
     <article
-      onClick={() => openViewModal(character)}
+      onClick={() => {
+        if (!restricted) openViewModal(character);
+      }}
       onKeyDown={(event) => {
         if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
           event.preventDefault();
-          openViewModal(character);
+          if (!restricted) openViewModal(character);
         }
       }}
-      tabIndex={0}
-      aria-label={`Abrir ficha de ${character.name}`}
-      className="bg-zinc-900 border border-zinc-800 rounded-xl p-4 flex flex-col justify-between hover:border-zinc-700 focus:outline-none focus:ring-2 focus:ring-red-600 transition space-y-3 shadow-lg cursor-pointer"
+      tabIndex={restricted ? -1 : 0}
+      aria-label={restricted ? `Card de ${character.name}` : `Abrir ficha de ${character.name}`}
+      className={`bg-zinc-900 border border-zinc-800 rounded-xl p-4 flex flex-col justify-between hover:border-zinc-700 ${restricted ? '' : 'focus:outline-none focus:ring-2 focus:ring-red-600 cursor-pointer'} transition space-y-3 shadow-lg`}
     >
       <div className="space-y-3">
         {/* Header do Card */}
@@ -39,7 +47,7 @@ export default function CharacterCard({ character }) {
           <div>
             <div className="flex items-center gap-2">
               <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950 text-sm font-bold text-zinc-500">
-                {character.avatar ? (
+                {!restricted && character.avatar ? (
                   <img src={character.avatar} alt={`Avatar de ${character.name}`} className="h-full w-full object-cover" loading="lazy" />
                 ) : (
                   character.name?.charAt(0)?.toUpperCase() || '?'
@@ -49,9 +57,11 @@ export default function CharacterCard({ character }) {
             </div>
             <div className="flex flex-wrap items-center gap-1.5 mt-1 text-xs">
               <span className={`inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${badgeStyle}`}>
-                {character.type}
+                {restricted ? '?' : character.type}
               </span>
-              {character.characterClass && (
+              {restricted ? (
+                <span className="text-xs text-zinc-500 font-semibold">?</span>
+              ) : character.characterClass && (
                 <span className="text-xs text-zinc-300 font-semibold">
                   {character.characterClass}
                 </span>
@@ -61,51 +71,71 @@ export default function CharacterCard({ character }) {
                   {character.race}
                 </span>
               )}
-              {god && god.id !== 'nenhum' && (
+              {restricted ? (
+                <span className="text-[11px] font-semibold text-zinc-500">?</span>
+              ) : god && god.id !== 'nenhum' && (
                 <span className="text-[11px] font-semibold text-purple-400">
                   {god.name}
                 </span>
               )}
               <span className="text-[11px] font-semibold text-zinc-500">
-                <i className="fa-solid fa-user-tag me-1"></i>Dono: {ownerName}
+                {restricted ? '?' : <><i className="fa-solid fa-user-tag me-1"></i>Dono: {ownerName}</>}
               </span>
             </div>
           </div>
 
           <div className="flex space-x-1 shrink-0">
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation();
-                openModal(character);
-              }}
-              title="Editar Ficha"
-              className="text-zinc-400 hover:text-white p-1.5 text-xs rounded bg-zinc-950 border border-zinc-800 hover:border-zinc-700 transition"
-            >
-              <i className="fa-solid fa-pen-to-square"></i>
-            </button>
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation();
-                duplicateCharacter(character.id);
-              }}
-              title="Duplicar"
-              className="text-zinc-400 hover:text-white p-1.5 text-xs rounded bg-zinc-950 border border-zinc-800 hover:border-zinc-700 transition"
-            >
-              <i className="fa-solid fa-copy"></i>
-            </button>
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation();
-                deleteCharacter(character.id);
-              }}
-              title="Excluir"
-              className="text-zinc-400 hover:text-red-400 p-1.5 text-xs rounded bg-zinc-950 border border-zinc-800 hover:border-red-900 transition"
-            >
-              <i className="fa-solid fa-trash"></i>
-            </button>
+            {isMaster && (
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  toggleCharacterSharing(character.id);
+                }}
+                title={character.showToPlayers ? 'Ocultar card dos jogadores' : 'Mostrar card aos jogadores'}
+                aria-label={character.showToPlayers ? 'Ocultar card dos jogadores' : 'Mostrar card aos jogadores'}
+                className="text-zinc-400 hover:text-zinc-300 p-1.5 text-xs rounded bg-zinc-950 border border-zinc-800 hover:border-zinc-700 transition"
+              >
+                <i className={`fa-solid ${character.showToPlayers ? 'fa-eye' : 'fa-eye-slash'}`}></i>
+              </button>
+            )}
+            {!restricted && (
+              <>
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    openModal(character);
+                  }}
+                  title="Editar Ficha"
+                  className="text-zinc-400 hover:text-white p-1.5 text-xs rounded bg-zinc-950 border border-zinc-800 hover:border-zinc-700 transition"
+                >
+                  <i className="fa-solid fa-pen-to-square"></i>
+                </button>
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    duplicateCharacter(character.id);
+                  }}
+                  title="Duplicar"
+                  className="text-zinc-400 hover:text-white p-1.5 text-xs rounded bg-zinc-950 border border-zinc-800 hover:border-zinc-700 transition"
+                >
+                  <i className="fa-solid fa-copy"></i>
+                </button>
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    deleteCharacter(character.id);
+                  }}
+                  title="Excluir"
+                  className="text-zinc-400 hover:text-red-400 p-1.5 text-xs rounded bg-zinc-950 border border-zinc-800 hover:border-red-900 transition"
+                >
+                  <i className="fa-solid fa-trash"></i>
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -117,15 +147,15 @@ export default function CharacterCard({ character }) {
         >
           <div className="bg-zinc-950 p-1.5 rounded-lg border border-zinc-800">
             <span className="text-zinc-500 block text-[9px] font-bold uppercase">PV (Vida)</span>
-            <span className="font-black text-emerald-400 text-sm">{hpCurrent}/{hpMax}</span>
+            <span className="font-black text-emerald-400 text-sm">{restricted ? '?' : `${hpCurrent}/${hpMax}`}</span>
           </div>
           <div className="bg-zinc-950 p-1.5 rounded-lg border border-zinc-800">
             <span className="text-zinc-500 block text-[9px] font-bold uppercase">PF (Foco)</span>
-            <span className="font-black text-purple-400 text-sm">{focusCurrent}/{focusMax}</span>
+            <span className="font-black text-purple-400 text-sm">{restricted ? '?' : `${focusCurrent}/${focusMax}`}</span>
           </div>
           <div className="bg-zinc-950 p-1.5 rounded-lg border border-zinc-800">
             <span className="text-zinc-500 block text-[9px] font-bold uppercase">Defesa</span>
-            <span className="font-black text-blue-400 text-sm">{defense ?? 10}</span>
+            <span className="font-black text-blue-400 text-sm">{restricted ? '?' : defense ?? 10}</span>
           </div>
         </div>
       </div>

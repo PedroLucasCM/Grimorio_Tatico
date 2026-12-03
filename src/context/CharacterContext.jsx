@@ -113,6 +113,16 @@ export function CharacterProvider({ children }) {
       ? characters
       : characters.filter((character) => character.ownerProfileId === currentProfile?.id)
   ), [characters, currentProfile?.id, isMaster]);
+  const sharedCharacters = useMemo(() => (
+    isMaster
+      ? []
+      : characters
+        .filter((character) => (
+          character.showToPlayers === true
+          && character.ownerProfileId !== currentProfile?.id
+        ))
+        .map(({ id, name, race }) => ({ id, name, race }))
+  ), [characters, currentProfile?.id, isMaster]);
 
   // Catálogos do compêndio
   const compendiumWeapons = WEAPON_PRESETS;
@@ -240,6 +250,21 @@ export function CharacterProvider({ children }) {
       scheduleCharacterUpdate(updatedCharacter);
     }
   }, [scheduleCharacterUpdate]);
+
+  const toggleCharacterSharing = useCallback((id) => {
+    if (!isMaster) return;
+
+    const character = charactersRef.current.find((item) => item.id === id);
+    if (!character) return;
+
+    const updatedCharacter = { ...character, showToPlayers: character.showToPlayers !== true };
+    const updatedCharacters = charactersRef.current.map((item) => (
+      item.id === id ? updatedCharacter : item
+    ));
+    charactersRef.current = updatedCharacters;
+    setCharacters(updatedCharacters);
+    scheduleCharacterUpdate(updatedCharacter);
+  }, [isMaster, scheduleCharacterUpdate]);
 
   const toggleCharacterCondition = useCallback((id, condName) => {
     let updatedCharacter = null;
@@ -586,6 +611,7 @@ export function CharacterProvider({ children }) {
       value={{
         characters,
         visibleCharacters,
+        sharedCharacters,
         categoryFilter,
         setCategoryFilter,
         searchQuery,
@@ -598,6 +624,7 @@ export function CharacterProvider({ children }) {
         closeModal,
         closeViewModal,
         updateCharacterStats,
+        toggleCharacterSharing,
         toggleCharacterCondition,
         toggleCharacterEffect,
         updateCombatantEffects,

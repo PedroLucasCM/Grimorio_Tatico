@@ -7,6 +7,7 @@ import CharacterViewModal from './CharacterViewModal.jsx';
 export default function CharacterList() {
   const {
     visibleCharacters,
+    sharedCharacters,
     categoryFilter,
     setCategoryFilter,
     searchQuery,
@@ -16,7 +17,7 @@ export default function CharacterList() {
   } = useCharacters();
   const importInputRef = useRef(null);
 
-  const countAll = visibleCharacters.length;
+  const countAll = visibleCharacters.length + sharedCharacters.length;
   const countPjs = visibleCharacters.filter(c => c.type === 'Jogador').length;
   const countNpcs = visibleCharacters.filter(c => c.type === 'NPC').length;
   const countMonsters = visibleCharacters.filter(c => c.type === 'Monstro').length;
@@ -26,7 +27,12 @@ export default function CharacterList() {
     const matchesSearch = c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       (c.characterClass && c.characterClass.toLowerCase().includes(searchQuery.toLowerCase()));
     return matchesCategory && matchesSearch;
-  });
+  }).map((character) => ({ character, restricted: false }));
+  if (categoryFilter === 'ALL') {
+    filteredCharacters.push(...sharedCharacters
+      .filter((character) => character.name.toLowerCase().includes(searchQuery.toLowerCase()))
+      .map((character) => ({ character, restricted: true })));
+  }
 
   const getSubtabClass = (category) => {
     const isActive = categoryFilter === category;
@@ -106,8 +112,8 @@ export default function CharacterList() {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filteredCharacters.map(char => (
-            <CharacterCard key={char.id} character={char} />
+          {filteredCharacters.map(({ character, restricted }) => (
+            <CharacterCard key={character.id} character={character} restricted={restricted} />
           ))}
         </div>
       )}
