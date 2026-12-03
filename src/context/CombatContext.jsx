@@ -39,8 +39,59 @@ function buildCombatantRow(combatant, campaignId, sessionId) {
     name: combatant.name || 'Combatente',
     character_type: combatant.type || 'Jogador',
     initiative: Number.isFinite(combatant.rolledInit) ? Math.trunc(combatant.rolledInit) : 0,
+    initiative_base: getInitiativeBase(combatant),
     conditions: Array.isArray(combatant.conditions) ? combatant.conditions : [],
   };
+}
+
+function getInitiativeBase(combatant) {
+  const initiativeBase = combatant.initiativeBase ?? combatant.initBonus;
+  return Number.isFinite(initiativeBase) ? Math.trunc(initiativeBase) : 0;
+}
+
+function rollInitiativeDie() {
+  return Math.floor(Math.random() * 20) + 1;
+}
+
+function compareCombatantsByInitiative(a, b) {
+  const initiativeA = Number.isFinite(a.rolledInit) ? a.rolledInit : 0;
+  const initiativeB = Number.isFinite(b.rolledInit) ? b.rolledInit : 0;
+  if (initiativeA !== initiativeB) return initiativeB - initiativeA;
+
+  const baseDifference = getInitiativeBase(b) - getInitiativeBase(a);
+  if (baseDifference !== 0) return baseDifference;
+
+  const nameA = String(a.name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const nameB = String(b.name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (nameA < nameB) return -1;
+  if (nameA > nameB) return 1;
+
+  const idA = String(a.instanceId || a.combatantId || a.id || '');
+  const idB = String(b.instanceId || b.combatantId || b.id || '');
+  return idA < idB ? -1 : idA > idB ? 1 : 0;
+}
+
+function rerollEqualInitiatives(combatants) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const groups = new Map();
+    combatants.forEach((combatant) => {
+      const key = `${combatant.rolledInit}:${getInitiativeBase(combatant)}`;
+      const group = groups.get(key) || [];
+      group.push(combatant);
+      groups.set(key, group);
+    });
+
+    const tiedGroups = [...groups.values()].filter((group) => group.length > 1);
+    if (tiedGroups.length === 0) return;
+
+    tiedGroups.forEach((group) => {
+      group.forEach((combatant) => {
+        const diceResult = rollInitiativeDie();
+        combatant.diceResult = diceResult;
+        combatant.rolledInit = diceResult + getInitiativeBase(combatant);
+      });
+    });
+  }
 }
 
 function buildPrivateStateRow(combatant, campaignId) {
@@ -291,10 +342,11 @@ export function CombatProvider({ children }) {
     const [combatantsRes, privateRes] = await Promise.all([
       supabase
         .from('combatants')
-        .select('id, character_id, owner_user_id, name, character_type, initiative, conditions')
+        .select('id, character_id, owner_user_id, name, character_type, initiative, initiative_base, conditions')
         .eq('combat_id', session.id)
         .eq('campaign_id', activeCampaignId)
         .order('initiative', { ascending: false })
+        .order('initiative_base', { ascending: false })
         .order('name', { ascending: true }),
       supabase
         .from('combatant_private_state')
@@ -324,6 +376,7 @@ export function CombatProvider({ children }) {
           name: row.name,
           type: row.character_type,
           rolledInit: row.initiative,
+          initiativeBase: row.initiative_base,
           conditions: Array.isArray(row.conditions) ? row.conditions : [],
           hasPrivateState: true,
         };
@@ -336,17 +389,13 @@ export function CombatProvider({ children }) {
         name: row.name,
         type: row.character_type,
         rolledInit: row.initiative,
+        initiativeBase: row.initiative_base,
         conditions: Array.isArray(row.conditions) ? row.conditions : [],
         hasPrivateState: false,
       };
     });
 
-    loadedCombatants.sort((a, b) => {
-      if (b.rolledInit !== a.rolledInit) return b.rolledInit - a.rolledInit;
-      const agiA = a.attributes?.agi ?? a.attributes?.des ?? 0;
-      const agiB = b.attributes?.agi ?? b.attributes?.des ?? 0;
-      return agiB - agiA;
-    });
+    loadedCombatants.sort(compareCombatantsByInitiative);
 
     skipNextRemoteSyncRef.current = true;
     setCombat({
@@ -478,8 +527,9 @@ export function CombatProvider({ children }) {
       const template = characters.find(c => c.id === id);
       if (!template) return;
 
-      const d20 = Math.floor(Math.random() * 20) + 1;
-      const totalInit = d20 + (template.initBonus || 0);
+      const initiativeBase = Number.isFinite(template.initBonus) ? Math.trunc(template.initBonus) : 0;
+      const d20 = rollInitiativeDie();
+      const totalInit = d20 + initiativeBase;
       const humanityCurrent = template.humanityCurrent ?? template.humanityMax ?? 100;
       const initialConditions = Array.isArray(template.conditions) ? [...template.conditions] : [];
       const armorRules = getArmorRules(template.armor, template.attributes);
@@ -524,6 +574,7 @@ export function CombatProvider({ children }) {
         hpCurrent: template.hpMax,
         defense: armorStats.defense,
         initBonus: template.initBonus,
+        initiativeBase,
         resourceMax: template.resourceMax ?? 4,
         resourceCurrent: template.resourceMax ?? 4,
         humanityMax: template.humanityMax ?? 100,
@@ -562,14 +613,8 @@ export function CombatProvider({ children }) {
       });
     });
 
-    combatants.sort((a, b) => {
-      if (b.rolledInit !== a.rolledInit) {
-        return b.rolledInit - a.rolledInit;
-      }
-      const agiA = a.attributes?.agi ?? a.attributes?.des ?? 1;
-      const agiB = b.attributes?.agi ?? b.attributes?.des ?? 1;
-      return agiB - agiA;
-    });
+    rerollEqualInitiatives(combatants);
+    combatants.sort(compareCombatantsByInitiative);
 
     if (useRemoteStorage) {
       if (!activeCampaignId || !user?.id) {
@@ -1257,7 +1302,7 @@ export function CombatProvider({ children }) {
       const updated = prev.combatants.map(c => 
         c.instanceId === instanceId ? { ...c, rolledInit: val } : c
       );
-      updated.sort((a, b) => b.rolledInit - a.rolledInit);
+      updated.sort(compareCombatantsByInitiative);
       return { ...prev, combatants: updated };
     });
   }, []);
@@ -2199,16 +2244,23 @@ export function CombatProvider({ children }) {
           },
         });
       } else {
-        // Ataque Mágico (Livro p. 43: Rola-se Xd20 igual ao valor do Intelecto (INT), selecionando o maior)
-        let intVal = actor.attributes?.int ?? 1;
-        if (useExtraEffort) intVal += 1;
+        const spellAttribute = String(spell.attr || 'INT').toUpperCase();
+        const spellAttributeKey = {
+          FOR: 'for',
+          AGI: 'agi',
+          INT: 'int',
+          VIG: 'vig',
+          PRE: 'pre',
+        }[spellAttribute] || 'int';
+        let spellAttributeValue = actor.attributes?.[spellAttributeKey] ?? 1;
+        if (useExtraEffort) spellAttributeValue += 1;
         const isExhausted = hasCondition(actor, 'exausto') || (actor.resourceCurrent === 0 && (actor.resourceMax ?? 0) > 0);
         let hitBonus = (spell.hitBonus || 0)
           - (hasCondition(actor, 'perturbado') ? 2 : 0)
           - getActiveEffectValue(actor, 'attackPenalty');
         if (hasCondition(actor, 'cego')) hitBonus -= 4;
         if (target && hasCondition(target, 'cego')) hitBonus += 2;
-        const rollResult = rollEcosAttributeTest(intVal, hitBonus, isExhausted);
+        const rollResult = rollEcosAttributeTest(spellAttributeValue, hitBonus, isExhausted);
         const hitTotal = rollResult.total;
         rollSpellEffect(rollResult.isCritSuccess);
 
@@ -2247,7 +2299,7 @@ export function CombatProvider({ children }) {
         const damageAfterResistance = Math.max(0, totalEffect - physicalResistance);
         const criticalDamageLabel = rollResult.isCritSuccess ? ' (Dano máximo crítico)' : '';
         const resistanceDetail = physicalResistance ? ` - ${physicalResistance} RD física` : '';
-        const logText = `🔮 **${actor.name}** conjurou *${spell.name}* contra **${target ? target.name : 'sem alvo'}** (INT: ${intVal}${useExtraEffort ? ' + Esforço Extra' : ''}${useForceMagic ? ' + Forçar Magia' : ''}).\n🎯 **Acerto Mágico:** ${rollResult.formulaText}${hitResultText}\n${isHit ? '💥 **Efeito:** ' + damageAfterResistance + resistanceDetail + ' de Dano' + criticalDamageLabel : '🛡️ Magia evadida pela Defesa'}\n🔮 **Custo:** -${cost} PF`;
+        const logText = `🔮 **${actor.name}** conjurou *${spell.name}* contra **${target ? target.name : 'sem alvo'}** (${spellAttribute}: ${spellAttributeValue}${useExtraEffort ? ' + Esforço Extra' : ''}${useForceMagic ? ' + Forçar Magia' : ''}).\n🎯 **Acerto Mágico:** ${rollResult.formulaText}${hitResultText}\n${isHit ? '💥 **Efeito:** ' + damageAfterResistance + resistanceDetail + criticalDamageLabel : '🛡️ Magia evadida pela Defesa'}\n🔮 **Custo:** -${cost} PF`;
         addDiceLog({ time: currentTime, sides: 20, count: rollResult.diceCount, mod: hitBonus, rolls: rollResult.rolls, total: hitTotal, customText: logText });
         addFeedEvent({
           type: 'spell',
@@ -2256,7 +2308,7 @@ export function CombatProvider({ children }) {
           badgeColor: rollResult.isCritSuccess
             ? 'bg-amber-950 text-amber-300 border-amber-600'
             : (isHit ? 'bg-purple-950 text-purple-400 border-purple-800' : 'bg-red-950 text-red-400 border-red-800'),
-          detail: `Acerto (INT: ${intVal}): ${rollResult.formulaText}\n${isHit ? 'Dano: **' + damageAfterResistance + '**' + resistanceDetail + criticalDamageLabel : 'Ataque bloqueado pela Defesa'}\nCusto: -${cost} PF`,
+          detail: `Acerto (${spellAttribute}: ${spellAttributeValue}): ${rollResult.formulaText}\n${isHit ? 'Dano: **' + damageAfterResistance + '**' + resistanceDetail + criticalDamageLabel : 'Ataque bloqueado pela Defesa'}\nCusto: -${cost} PF`,
           reference: {
             name: spell.name,
             kind: spell.isCombatAbility ? 'ability' : 'spell',

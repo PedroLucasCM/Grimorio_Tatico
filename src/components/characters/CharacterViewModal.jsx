@@ -149,21 +149,26 @@ export default function CharacterViewModal({ readOnly = false }) {
   const { profiles } = useProfiles();
   const [activeTab, setActiveTab] = useState('ficha');
   const [expandedPassiveKeys, setExpandedPassiveKeys] = useState([]);
+  const [activeSkillInfo, setActiveSkillInfo] = useState(null);
 
   useEffect(() => {
     if (!viewingCharacter) return undefined;
 
     const handleKeyDown = (event) => {
-      if (event.key === 'Escape') closeViewModal();
+      if (event.key === 'Escape') {
+        if (activeSkillInfo) setActiveSkillInfo(null);
+        else closeViewModal();
+      }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [viewingCharacter, closeViewModal]);
+  }, [activeSkillInfo, viewingCharacter, closeViewModal]);
 
   useEffect(() => {
     setActiveTab('ficha');
     setExpandedPassiveKeys([]);
+    setActiveSkillInfo(null);
   }, [viewingCharacter?.id]);
 
   useEffect(() => {
@@ -317,7 +322,7 @@ export default function CharacterViewModal({ readOnly = false }) {
         role="dialog"
         aria-modal="true"
         aria-labelledby="character-view-title"
-        className="my-auto flex max-h-[94vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900 shadow-2xl"
+        className="relative my-auto flex max-h-[94vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900 shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
         <header className="flex shrink-0 items-start justify-between gap-4 border-b border-zinc-800 bg-zinc-950/80 px-4 py-4 sm:px-6">
@@ -566,9 +571,11 @@ export default function CharacterViewModal({ readOnly = false }) {
                           </span>
                         </div>
                         <p className="mt-1 text-[11px] text-zinc-500">
-                          {[SPELL_TYPE_LABELS[spell.spellType] || spell.spellType, spell.condition]
-                            .filter(Boolean)
-                            .join(' · ')}
+                          {[
+                            SPELL_TYPE_LABELS[spell.spellType] || spell.spellType,
+                            `Atributo ${spell.attr || 'INT'}`,
+                            spell.condition,
+                          ].filter(Boolean).join(' · ')}
                         </p>
                         {spell.desc && <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">{spell.desc}</p>}
                       </li>
@@ -607,7 +614,7 @@ export default function CharacterViewModal({ readOnly = false }) {
                   return (
                     <li
                       key={skill.id}
-                      className="rounded-lg"
+                      className="relative rounded-lg"
                     >
                       <button
                         type="button"
@@ -645,6 +652,15 @@ export default function CharacterViewModal({ readOnly = false }) {
                             {activeTraining.label} (+{activeTraining.bonus})
                           </span>
                         </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveSkillInfo(skill)}
+                        aria-label={`Ver descrição de ${skill.name}`}
+                        title={`Ver descrição de ${skill.name}`}
+                        className="absolute right-12 top-3 z-10 inline-flex h-6 w-6 items-center justify-center rounded-full text-zinc-500 transition hover:bg-zinc-800 hover:text-cyan-400"
+                      >
+                        <i className="fa-solid fa-circle-info text-xs"></i>
                       </button>
                     </li>
                   );
@@ -797,6 +813,53 @@ export default function CharacterViewModal({ readOnly = false }) {
             </div>
           )}
         </div>
+        {activeSkillInfo && (
+          <div
+            className="absolute inset-0 z-30 flex items-center justify-center bg-zinc-950/80 p-4"
+            onClick={() => setActiveSkillInfo(null)}
+          >
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="skill-info-title"
+              className="w-full max-w-md space-y-4 rounded-2xl border border-zinc-700 bg-zinc-900 p-5 shadow-2xl"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <header className="flex items-start justify-between gap-3 border-b border-zinc-800 pb-3">
+                <div>
+                  <h3 id="skill-info-title" className="flex items-center gap-2 text-base font-extrabold text-zinc-100">
+                    {activeSkillInfo.name}
+                    <span className="rounded-full border border-zinc-700 bg-zinc-800 px-2 py-0.5 font-mono text-[10px] font-bold text-zinc-300">
+                      {activeSkillInfo.attr}
+                    </span>
+                  </h3>
+                  <span className="mt-1 flex items-center gap-1 text-[11px] text-zinc-400">
+                    <i className="fa-solid fa-circle-info text-[10px] text-cyan-400"></i>
+                    {activeSkillInfo.trainedOnly
+                      ? "Somente Treinada"
+                      : "Perícia Geral (qualquer um pode testar)"}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveSkillInfo(null)}
+                  aria-label="Fechar descrição da perícia"
+                  className="rounded-lg p-1 text-zinc-400 transition hover:bg-zinc-800 hover:text-white"
+                >
+                  <i className="fa-solid fa-xmark"></i>
+                </button>
+              </header>
+              <div>
+                <span className="mb-1.5 flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-red-400">
+                  <i className="fa-solid fa-book-open"></i> Descrição
+                </span>
+                <p className="rounded-xl border border-zinc-800 bg-zinc-950/80 p-3.5 text-xs leading-relaxed text-zinc-200">
+                  {activeSkillInfo.desc}
+                </p>
+              </div>
+            </section>
+          </div>
+        )}
       </div>
     </div>
   );

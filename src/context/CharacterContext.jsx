@@ -461,7 +461,11 @@ export function CharacterProvider({ children }) {
       : index !== -1
         ? (prev[index].ownerProfileId || '')
         : (currentProfile?.id || '');
-    const characterToSave = { ...charData, ownerProfileId };
+    const characterToSave = {
+      ...charData,
+      ownerProfileId,
+      type: !isMaster && index === -1 ? 'Jogador' : (charData.type || 'Jogador'),
+    };
 
     if (useRemoteStorage) {
       if (!activeCampaignId) {
@@ -524,7 +528,10 @@ export function CharacterProvider({ children }) {
     const copy = JSON.parse(JSON.stringify(original));
     copy.id = useRemoteStorage ? createCharacterId() : generateId();
     copy.name = `${original.name} (Cópia)`;
-    if (!isMaster) copy.ownerProfileId = currentProfile?.id || '';
+    if (!isMaster) {
+      copy.ownerProfileId = currentProfile?.id || '';
+      copy.type = 'Jogador';
+    }
 
     if (useRemoteStorage) {
       if (!activeCampaignId) return;
@@ -601,6 +608,7 @@ export function CharacterProvider({ children }) {
               const existing = characters.find((savedCharacter) => savedCharacter.id === character.id);
               return {
                 ...character,
+                type: existing ? (character.type || existing.type || 'Jogador') : 'Jogador',
                 ownerProfileId: existing
                   ? (existing.ownerProfileId || '')
                   : (currentProfile?.id || ''),

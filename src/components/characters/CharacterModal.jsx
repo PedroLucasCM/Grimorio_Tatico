@@ -29,6 +29,20 @@ import { ELEMENTAL_DAMAGE_TYPES } from "../../constants/weaponEffects.js";
 import { CHARACTER_LORE_FIELDS } from "../../constants/characterLore.js";
 
 const SKILL_TRAINING_LEVEL_KEYS = Object.keys(SKILL_TRAINING_TIERS);
+const PRIMARY_ATTRIBUTE_OPTIONS = [
+  { id: "FOR", label: "Força (FOR)" },
+  { id: "AGI", label: "Agilidade (AGI)" },
+  { id: "INT", label: "Intelecto (INT)" },
+  { id: "VIG", label: "Vigor (VIG)" },
+  { id: "PRE", label: "Presença (PRE)" },
+];
+
+function normalizePrimaryAttribute(value, fallback = PRIMARY_ATTRIBUTE_OPTIONS[0].id) {
+  const attribute = typeof value === "string" ? value.toUpperCase() : "";
+  return PRIMARY_ATTRIBUTE_OPTIONS.some((option) => option.id === attribute)
+    ? attribute
+    : fallback;
+}
 
 function buildPassiveEffectList(raceId, className, godId, lineageId = "") {
   return buildPermanentPassiveEffects(raceId, className, lineageId, godId);
@@ -232,7 +246,12 @@ export default function CharacterModal() {
           Array.isArray(editingCharacter.weapons) && editingCharacter.weapons.length > 0
             ? editingCharacter.weapons
             : [{ name: "", hitBonus: 0, dice: "1d6", baseDamage: 0 }],
-        spells: Array.isArray(editingCharacter.spells) ? editingCharacter.spells : [],
+        spells: Array.isArray(editingCharacter.spells)
+          ? editingCharacter.spells.map((spell) => ({
+              ...spell,
+              attr: normalizePrimaryAttribute(spell.attr, "INT"),
+            }))
+          : [],
         consumables: Array.isArray(editingCharacter.consumables) ? editingCharacter.consumables : [],
         activeEffects: Array.isArray(editingCharacter.activeEffects) ? editingCharacter.activeEffects : [],
         freeNextSpell: editingCharacter.freeNextSpell === true,
@@ -510,7 +529,11 @@ export default function CharacterModal() {
       skillTraining: getSkillTrainingMap({}),
       trainedSkills: [],
       weapons: preset.weapons.map((weapon) => ({ ...weapon })),
-      spells: preset.spells.map((spell) => ({ ...spell, cost: 0 })),
+      spells: preset.spells.map((spell) => ({
+        ...spell,
+        attr: normalizePrimaryAttribute(spell.attr),
+        cost: 0,
+      })),
       consumables: [],
       activeEffects: [],
       skills: preset.skills,
@@ -589,9 +612,25 @@ export default function CharacterModal() {
 
   // --- HABILIDADES ---
   const handleAddSpell = (spell = { name: "", spellType: "damage", hitBonus: 0, dice: "1d20", baseDamage: 0, cost: 1, condition: "" }) => {
+    const spellWithDefaults = {
+      name: "",
+      spellType: "damage",
+      hitBonus: 0,
+      dice: "1d20",
+      baseDamage: 0,
+      cost: 1,
+      condition: "",
+      ...spell,
+      attr: normalizePrimaryAttribute(spell.attr),
+    };
     setFormData((prev) => ({
       ...prev,
-      spells: [...prev.spells, prev.type === "Monstro" ? { ...spell, cost: 0, dice: spell.dice || "1d6" } : spell],
+      spells: [
+        ...prev.spells,
+        prev.type === "Monstro"
+          ? { ...spellWithDefaults, cost: 0, dice: spellWithDefaults.dice || "1d6" }
+          : spellWithDefaults,
+      ],
     }));
   };
 
@@ -817,44 +856,53 @@ export default function CharacterModal() {
               </div>
 
               {/* Tipo de Ficha */}
-              <div>
-                <label className="block text-[11px] font-semibold text-zinc-400 mb-1">Tipo de Ficha</label>
-                <select
-                  value={formData.type}
-                  onChange={(e) => {
-                    const type = e.target.value;
-                    setFormData((previous) =>
-                      type === "Monstro"
-                        ? {
-                            ...previous,
-                            type,
-                            race: "",
-                            characterClass: "",
-                            lineage: "",
-                            hpMax: previous.hpMax || 10,
-                            resourceMax: 0,
-                            defense: previous.defense || 10,
-                            movement: previous.movement || 6,
-                            initBonus: previous.initBonus || 0,
-                            skillTraining: getSkillTrainingMap({}),
-                            trainedSkills: [],
-                            consumables: [],
-                          }
-                        : {
-                            ...previous,
-                            type,
-                            race: previous.race || "Humano",
-                            characterClass: previous.characterClass || "Combatente",
-                          },
-                    );
-                  }}
-                  className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-sm text-zinc-200 focus:border-red-600 focus:outline-none"
-                >
-                  <option value="Jogador">Jogador (PJ)</option>
-                  <option value="NPC">Aliado / NPC</option>
-                  <option value="Monstro">Inimigo / Monstro</option>
-                </select>
-              </div>
+              {isMaster ? (
+                <div>
+                  <label className="block text-[11px] font-semibold text-zinc-400 mb-1">Tipo de Ficha</label>
+                  <select
+                    value={formData.type}
+                    onChange={(e) => {
+                      const type = e.target.value;
+                      setFormData((previous) =>
+                        type === "Monstro"
+                          ? {
+                              ...previous,
+                              type,
+                              race: "",
+                              characterClass: "",
+                              lineage: "",
+                              hpMax: previous.hpMax || 10,
+                              resourceMax: 0,
+                              defense: previous.defense || 10,
+                              movement: previous.movement || 6,
+                              initBonus: previous.initBonus || 0,
+                              skillTraining: getSkillTrainingMap({}),
+                              trainedSkills: [],
+                              consumables: [],
+                            }
+                          : {
+                              ...previous,
+                              type,
+                              race: previous.race || "Humano",
+                              characterClass: previous.characterClass || "Combatente",
+                            },
+                      );
+                    }}
+                    className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-sm text-zinc-200 focus:border-red-600 focus:outline-none"
+                  >
+                    <option value="Jogador">Jogador (PJ)</option>
+                    <option value="NPC">Aliado / NPC</option>
+                    <option value="Monstro">Inimigo / Monstro</option>
+                  </select>
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-[11px] font-semibold text-zinc-400 mb-1">Tipo de Ficha</label>
+                  <div className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-sm text-zinc-300">
+                    {formData.type === "NPC" ? "Aliado / NPC" : formData.type === "Monstro" ? "Inimigo / Monstro" : "Jogador (PJ)"}
+                  </div>
+                </div>
+              )}
 
               {isMaster && (
                 <div>
@@ -1177,9 +1225,20 @@ export default function CharacterModal() {
                             <span className="ml-1 text-red-400" title="Exige treinamento" aria-label="exige treinamento">*</span>
                           )}
                         </span>
-                        <span className="shrink-0 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-300">
-                          {skill.attr}
-                        </span>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <span className="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-300">
+                            {skill.attr}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setActiveSkillModal(skill)}
+                            aria-label={`Ver descrição de ${skill.name}`}
+                            title={`Ver descrição de ${skill.name}`}
+                            className="inline-flex h-6 w-6 items-center justify-center rounded-full text-zinc-500 transition hover:bg-zinc-800 hover:text-cyan-400"
+                          >
+                            <i className="fa-solid fa-circle-info text-xs"></i>
+                          </button>
+                        </div>
                       </div>
                       <div className="mt-3 flex items-center justify-center gap-3">
                         <button
@@ -1794,6 +1853,7 @@ export default function CharacterModal() {
                           baseDamage: preset.baseDamage || 0,
                           cost: preset.cost ?? 1,
                           condition: preset.condition || "",
+                          attr: normalizePrimaryAttribute(preset.attr, "INT"),
                         });
                       }
                       e.target.value = "";
@@ -1869,6 +1929,23 @@ export default function CharacterModal() {
                       <option value="damage">Dano</option>
                       <option value="heal">Cura</option>
                       <option value="buff">Suporte</option>
+                    </select>
+                  </div>
+                  <div className="w-32">
+                    <label htmlFor={`spell-attribute-${idx}`} className="sr-only">
+                      Atributo principal de {s.name || `habilidade ${idx + 1}`}
+                    </label>
+                    <select
+                      id={`spell-attribute-${idx}`}
+                      value={normalizePrimaryAttribute(s.attr)}
+                      onChange={(e) => handleSpellChange(idx, "attr", e.target.value)}
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded px-1.5 py-1 text-zinc-300"
+                    >
+                      {PRIMARY_ATTRIBUTE_OPTIONS.map((attribute) => (
+                        <option key={attribute.id} value={attribute.id}>
+                          {attribute.label}
+                        </option>
+                      ))}
                     </select>
                   </div>
                   <button

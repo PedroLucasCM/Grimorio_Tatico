@@ -92,6 +92,7 @@ create table public.combatants (
   name text not null,
   character_type text not null,
   initiative integer not null,
+  initiative_base integer not null default 0,
   conditions jsonb not null default '[]'::jsonb
     check (jsonb_typeof(conditions) = 'array'),
   created_at timestamptz not null default now(),
@@ -101,7 +102,7 @@ create table public.combatants (
 );
 
 create index combatants_combat_order_idx
-  on public.combatants (combat_id, initiative desc, name);
+  on public.combatants (combat_id, initiative desc, initiative_base desc, name);
 
 create table public.combatant_private_state (
   combatant_id text primary key,
