@@ -107,6 +107,8 @@ export function CharacterProvider({ children }) {
   const [viewingCharacter, setViewingCharacter] = useState(null);
   const syncTimersRef = useRef(new Map());
   const sharedCharacterLoadFailedRef = useRef(false);
+  const sharedCardsChannelRef = useRef(null);
+  const sharedCardsChannelReadyRef = useRef(false);
   const charactersRef = useRef(characters);
   charactersRef.current = characters;
 
@@ -176,6 +178,27 @@ export function CharacterProvider({ children }) {
     })));
   }, [activeCampaignId, isMaster, showToast, useRemoteStorage, user]);
 
+  const notifySharedCardsChanged = useCallback(async () => {
+    const channel = sharedCardsChannelRef.current;
+    if (!channel || !sharedCardsChannelReadyRef.current) {
+      console.error('Não foi possível notificar os jogadores: canal de cards compartilhados indisponível.');
+      return;
+    }
+
+    try {
+      const status = await channel.send({
+        type: 'broadcast',
+        event: 'shared-cards-changed',
+        payload: {},
+      });
+      if (status !== 'ok') {
+        console.error('Falha ao notificar os jogadores sobre cards compartilhados:', status);
+      }
+    } catch (error) {
+      console.error('Falha ao notificar os jogadores sobre cards compartilhados:', error);
+    }
+  }, []);
+
   useEffect(() => {
     if (!useRemoteStorage) return undefined;
     reloadCharacters();
@@ -213,16 +236,25 @@ export function CharacterProvider({ children }) {
           reloadSharedCharacterCards();
         }
       )
-      .subscribe((status, error) => {
-        if (status === 'SUBSCRIBED') reloadSharedCharacterCards();
-        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          console.error('Erro na sincronização em tempo real dos cards compartilhados:', error);
-        }
+      .on('broadcast', { event: 'shared-cards-changed' }, () => {
+        reloadSharedCharacterCards();
       });
+    sharedCardsChannelRef.current = channel;
+    channel.subscribe((status, error) => {
+      sharedCardsChannelReadyRef.current = status === 'SUBSCRIBED';
+      if (status === 'SUBSCRIBED') reloadSharedCharacterCards();
+      if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        console.error('Erro na sincronização em tempo real dos cards compartilhados:', error);
+      }
+    });
 
     return () => {
       window.clearInterval(sharedCardsRefreshTimer);
       document.removeEventListener('visibilitychange', refreshVisibleSharedCards);
+      if (sharedCardsChannelRef.current === channel) {
+        sharedCardsChannelRef.current = null;
+        sharedCardsChannelReadyRef.current = false;
+      }
       supabase.removeChannel(channel);
     };
   }, [activeCampaignId, reloadCharacters, reloadSharedCharacterCards, useRemoteStorage, user]);
@@ -245,7 +277,7 @@ export function CharacterProvider({ children }) {
     });
   }, [characters, useRemoteStorage]);
 
-  const scheduleCharacterUpdate = useCallback((character) => {
+  const scheduleCharacterUpdate = useCallback((character, notifyPlayers = false) => {
     if (!useRemoteStorage || !activeCampaignId || !character?.id) return;
     const existingTimer = syncTimersRef.current.get(character.id);
     if (existingTimer) window.clearTimeout(existingTimer);
@@ -260,11 +292,13 @@ export function CharacterProvider({ children }) {
 
       if (error) {
         showToast(`Erro ao sincronizar ficha: ${error.message}`, 'error');
+      } else if (notifyPlayers) {
+        await notifySharedCardsChanged();
       }
     }, 350);
 
     syncTimersRef.current.set(character.id, timerId);
-  }, [activeCampaignId, showToast, useRemoteStorage]);
+  }, [activeCampaignId, notifySharedCardsChanged, showToast, useRemoteStorage]);
 
   const openModal = useCallback((char = null) => {
     setViewingCharacter(null);
@@ -314,7 +348,7 @@ export function CharacterProvider({ children }) {
     ));
     charactersRef.current = updatedCharacters;
     setCharacters(updatedCharacters);
-    scheduleCharacterUpdate(updatedCharacter);
+    scheduleCharacterUpdate(updatedCharacter, true);
   }, [isMaster, scheduleCharacterUpdate]);
 
   const toggleCharacterCondition = useCallback((id, condName) => {
