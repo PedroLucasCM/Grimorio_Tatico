@@ -10,7 +10,8 @@ import { useDice } from './DiceContext.jsx';
 import { formatTime, rollEcosAttributeTest } from '../utils/diceRoller.js';
 import {
   ECOS_SKILLS,
-  SKILL_TRAINING_TIERS,
+  getSkillTrainingBonus,
+  isSkillTrained,
   buildPermanentPassiveEffects,
   getArmorRules,
   getArmorAdjustedStats,
@@ -198,9 +199,9 @@ function rollSkillCheck(combatant, skillId, dc = 0) {
     PRE: 'pre',
   }[skill?.attr] || 'pre';
   const attributeValue = combatant.attributes?.[attributeKey] ?? 1;
-  const isTrained = (combatant.trainedSkills || []).includes(skillId);
+  const isTrained = isSkillTrained(combatant, skillId);
   const isResistance = ['fortitude', 'reflexos', 'vontade'].includes(skillId);
-  let modifier = isTrained ? SKILL_TRAINING_TIERS.treinado.bonus : 0;
+  let modifier = getSkillTrainingBonus(combatant, skillId);
   const armor = getArmorRules(combatant.armor, combatant.attributes);
   modifier += armor.skillPenalties?.[skillId] || 0;
   if (armor.overloaded && isPhysicalAttribute(attributeKey)) modifier -= 2;
@@ -532,6 +533,11 @@ export function CombatProvider({ children }) {
         armorRulesVersion: 2,
         armorCondition: armorRules.overloaded ? 'Sobrecarregado' : (armorRules.vulnerable ? 'Vulnerável' : null),
         attributes: template.attributes,
+        skillTraining: template.skillTraining
+          && typeof template.skillTraining === 'object'
+          && !Array.isArray(template.skillTraining)
+          ? { ...template.skillTraining }
+          : undefined,
         trainedSkills: Array.isArray(template.trainedSkills) ? [...template.trainedSkills] : [],
         rolledInit: totalInit,
         diceResult: d20,
@@ -1525,7 +1531,7 @@ export function CombatProvider({ children }) {
       const canCounterattack = type === 'weapon'
         && target.instanceId !== actor.instanceId
         && !isRangedAttack(weapon)
-        && (target.trainedSkills || []).includes('luta')
+        && isSkillTrained(target, 'luta')
         && counterWeapon
         && !isRangedAttack(counterWeapon);
       if (isIncapacitated(target) || target.hpCurrent <= 0 || isUnprepared(target) || !hasReaction) {
@@ -1766,7 +1772,7 @@ export function CombatProvider({ children }) {
           : (target.defense ?? 10) + getActiveEffectValue(target, 'defenseBonus');
         if (hasCondition(target, 'atordoado')) targetDef -= 5;
         if (activeDefense === 'esquiva') {
-          const reflexBonus = Math.min((target.trainedSkills || []).includes('reflexos') ? 5 : 2, 5);
+          const reflexBonus = Math.min(isSkillTrained(target, 'reflexos') ? 5 : 2, 5);
           targetDef += reflexBonus;
           hitResultText += ` [Defesa Ativa: Esquiva +${reflexBonus}]`;
         }
@@ -1790,7 +1796,7 @@ export function CombatProvider({ children }) {
         }
 
         if (isHit && activeDefense === 'bloqueio') {
-          blockReduction = (target.trainedSkills || []).includes('fortitude') ? 5 : 3;
+          blockReduction = isSkillTrained(target, 'fortitude') ? 5 : 3;
           const physicalBlockReduction = Math.min(physicalDamage, blockReduction);
           physicalDamage -= physicalBlockReduction;
           elementalDamage = Math.max(0, elementalDamage - (blockReduction - physicalBlockReduction));
@@ -2214,7 +2220,7 @@ export function CombatProvider({ children }) {
             : (target.defense ?? 10) + getActiveEffectValue(target, 'defenseBonus');
           if (hasCondition(target, 'atordoado')) targetDef -= 5;
           if (activeDefense === 'esquiva') {
-            const reflexBonus = Math.min((target.trainedSkills || []).includes('reflexos') ? 5 : 2, 5);
+            const reflexBonus = Math.min(isSkillTrained(target, 'reflexos') ? 5 : 2, 5);
             targetDef += reflexBonus;
             hitResultText += ` [Esquiva +${reflexBonus}]`;
           }
@@ -2230,7 +2236,7 @@ export function CombatProvider({ children }) {
           }
         }
         if (isHit && activeDefense === 'bloqueio') {
-          const blockReduction = (target.trainedSkills || []).includes('fortitude') ? 5 : 3;
+          const blockReduction = isSkillTrained(target, 'fortitude') ? 5 : 3;
           totalEffect = Math.max(0, totalEffect - blockReduction);
           hitResultText += ` [Bloqueio reduziu dano em -${blockReduction}]`;
         }

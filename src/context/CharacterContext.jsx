@@ -17,7 +17,7 @@ const CHARACTER_ARRAY_FIELDS = [
   'activeEffects',
   'conditions',
 ];
-const CHARACTER_OBJECT_FIELDS = ['attributes', 'baseAttributes', 'conditionDurations'];
+const CHARACTER_OBJECT_FIELDS = ['attributes', 'baseAttributes', 'conditionDurations', 'skillTraining'];
 const CHARACTER_STRING_FIELDS = ['type', 'race', 'characterClass', 'lineage', 'god'];
 
 function isRecord(value) {

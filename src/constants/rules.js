@@ -1030,6 +1030,32 @@ export const SKILL_TRAINING_TIERS = {
   expert: { label: "Expert", bonus: 15 },
 };
 
+export function getSkillTrainingKey(character, skillId) {
+  const skillTraining = character?.skillTraining;
+  if (
+    skillTraining
+    && typeof skillTraining === "object"
+    && !Array.isArray(skillTraining)
+    && Object.prototype.hasOwnProperty.call(skillTraining, skillId)
+  ) {
+    return Object.prototype.hasOwnProperty.call(SKILL_TRAINING_TIERS, skillTraining[skillId])
+      ? skillTraining[skillId]
+      : "nao_treinado";
+  }
+
+  return Array.isArray(character?.trainedSkills) && character.trainedSkills.includes(skillId)
+    ? "treinado"
+    : "nao_treinado";
+}
+
+export function getSkillTrainingBonus(character, skillId) {
+  return SKILL_TRAINING_TIERS[getSkillTrainingKey(character, skillId)].bonus;
+}
+
+export function isSkillTrained(character, skillId) {
+  return getSkillTrainingKey(character, skillId) !== "nao_treinado";
+}
+
 // -------------------------------------------------------
 // 6. FUNÇÕES DE CÁLCULO OFICIAIS DEFINITIVAS
 // -------------------------------------------------------

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useCombat } from '../../context/CombatContext.jsx';
 import { getCanonicalConditionName, getConditionColor, normalizeConditionName } from '../../constants/conditions.js';
+import { isSkillTrained } from '../../constants/rules.js';
 
 function isRangedWeapon(weapon) {
   const range = String(weapon.range || weapon.rangeType || '').toLowerCase();
@@ -33,7 +34,7 @@ function canCounterattack(combatant, attackerId) {
   const cannotReact = ['caido', 'paralisia', 'petrificacao', 'inconsciente', 'enlouquecido', 'morto', 'atordoado'];
   const unprepared = ['desprevenido', 'surpreso', 'surpreendido', 'surpresa'];
   return combatant.hpCurrent > 0
-    && (combatant.trainedSkills || []).includes('luta')
+    && isSkillTrained(combatant, 'luta')
     && combatant.instanceId !== attackerId
     && (combatant.reactionsRemaining ?? 1) > 0
     && !conditions.some((condition) => cannotReact.includes(condition) || unprepared.includes(condition));

@@ -10,6 +10,7 @@ import {
   ECOS_ARMORS,
   ECOS_SKILLS,
   SKILL_TRAINING_TIERS,
+  getSkillTrainingKey,
   HUMAN_BONUS_CHOICES,
   getRacialModifiers,
   calculateFinalAttributes,
@@ -25,9 +26,37 @@ import {
 } from "../../constants/rules.js";
 import { ALL_CONDITIONS, WEAPON_BUFFS } from "../../constants/conditions.js";
 import { ELEMENTAL_DAMAGE_TYPES } from "../../constants/weaponEffects.js";
+import { CHARACTER_LORE_FIELDS } from "../../constants/characterLore.js";
+
+const SKILL_TRAINING_LEVEL_KEYS = Object.keys(SKILL_TRAINING_TIERS);
 
 function buildPassiveEffectList(raceId, className, godId, lineageId = "") {
   return buildPermanentPassiveEffects(raceId, className, lineageId, godId);
+}
+
+function getSkillTrainingMap(character) {
+  return Object.fromEntries(ECOS_SKILLS.map((skill) => [
+    skill.id,
+    getSkillTrainingKey(character, skill.id),
+  ]));
+}
+
+function getTrainedSkillIds(character) {
+  return ECOS_SKILLS
+    .filter((skill) => getSkillTrainingKey(character, skill.id) !== "nao_treinado")
+    .map((skill) => skill.id);
+}
+
+function updateSkillTraining(character, skillId, trainingKey) {
+  const skillTraining = {
+    ...getSkillTrainingMap(character),
+    [skillId]: trainingKey,
+  };
+  return {
+    ...character,
+    skillTraining,
+    trainedSkills: getTrainedSkillIds({ skillTraining }),
+  };
 }
 
 async function optimizeAvatar(file) {
@@ -75,6 +104,7 @@ export default function CharacterModal() {
 
   // Estado para o popup de descrição da perícia
   const [activeSkillModal, setActiveSkillModal] = useState(null);
+  const [activeEditTab, setActiveEditTab] = useState("ficha");
 
   // Fecha o popup de perícia ao pressionar Escape
   useEffect(() => {
@@ -107,6 +137,7 @@ export default function CharacterModal() {
     initBonus: 1,
     baseAttributes: { for: 2, agi: 1, int: 1, vig: 2, pre: 1 },
     attributes: { for: 3, agi: 1, int: 1, vig: 2, pre: 1 },
+    skillTraining: getSkillTrainingMap({ trainedSkills: ["luta", "atletismo"] }),
     trainedSkills: ["luta", "atletismo"],
     weapons: [{ name: "Espada Bastarda", hitBonus: 0, dice: "1d8", baseDamage: 0, type: "cortante", attr: "FOR", skill: "Luta" }],
     spells: [],
@@ -116,6 +147,10 @@ export default function CharacterModal() {
     longRestAbilitiesUsed: [],
     skills: "",
     passiveEffects: [],
+    originStory: "",
+    personality: "",
+    appearance: "",
+    journeyGoals: "",
     notes: "",
     autoCalculate: true,
   });
@@ -191,7 +226,8 @@ export default function CharacterModal() {
         initBonus: editingCharacter.initBonus ?? calculateEcosInitBonus(finalAttrs.agi, race, editingCharacter.god),
         baseAttributes: baseAttrs,
         attributes: finalAttrs,
-        trainedSkills: Array.isArray(editingCharacter.trainedSkills) ? editingCharacter.trainedSkills : [],
+        skillTraining: getSkillTrainingMap(editingCharacter),
+        trainedSkills: getTrainedSkillIds(editingCharacter),
         weapons:
           Array.isArray(editingCharacter.weapons) && editingCharacter.weapons.length > 0
             ? editingCharacter.weapons
@@ -203,6 +239,10 @@ export default function CharacterModal() {
         longRestAbilitiesUsed: Array.isArray(editingCharacter.longRestAbilitiesUsed) ? editingCharacter.longRestAbilitiesUsed : [],
         skills: editingCharacter.skills || "",
         passiveEffects: savedPassiveEffects,
+        originStory: editingCharacter.originStory || "",
+        personality: editingCharacter.personality || "",
+        appearance: editingCharacter.appearance || "",
+        journeyGoals: editingCharacter.journeyGoals || "",
         notes: editingCharacter.notes || "",
         autoCalculate: false,
       });
@@ -237,6 +277,7 @@ export default function CharacterModal() {
         initBonus: calculateEcosInitBonus(defaultFinal.agi, defaultRace, "nenhum"),
         baseAttributes: defaultBase,
         attributes: defaultFinal,
+        skillTraining: getSkillTrainingMap({ trainedSkills: ["luta", "atletismo"] }),
         trainedSkills: ["luta", "atletismo"],
         weapons: [{ name: "Espada Bastarda", hitBonus: 0, dice: "1d8", baseDamage: 0, type: "cortante", attr: "FOR", skill: "Luta" }],
         spells: [],
@@ -246,11 +287,19 @@ export default function CharacterModal() {
         longRestAbilitiesUsed: [],
         skills: "",
         passiveEffects: buildPassiveEffectList(defaultRace, defaultClass, "nenhum", ""),
+        originStory: "",
+        personality: "",
+        appearance: "",
+        journeyGoals: "",
         notes: "Começa com 200 EC.",
         autoCalculate: true,
       });
     }
   }, [currentProfile?.id, editingCharacter, isMaster, isModalOpen]);
+
+  useEffect(() => {
+    setActiveEditTab("ficha");
+  }, [editingCharacter?.id, isModalOpen]);
 
   if (!isModalOpen) return null;
   const isMonster = formData.type === "Monstro";
@@ -458,6 +507,7 @@ export default function CharacterModal() {
       initBonus: preset.initBonus,
       baseAttributes: preset.attributes,
       attributes: preset.attributes,
+      skillTraining: getSkillTrainingMap({}),
       trainedSkills: [],
       weapons: preset.weapons.map((weapon) => ({ ...weapon })),
       spells: preset.spells.map((spell) => ({ ...spell, cost: 0 })),
@@ -465,26 +515,36 @@ export default function CharacterModal() {
       activeEffects: [],
       skills: preset.skills,
       passiveEffects: [],
+      originStory: "",
+      personality: "",
+      appearance: "",
+      journeyGoals: "",
       notes: preset.notes,
       autoCalculate: false,
     }));
   };
 
-  // Alternar perícia treinada
-  const maxTrainedSkills = formData.characterClass === "Especialista" ? 6 : 2;
-  const handleToggleSkill = (skillId) => {
-    setFormData((prev) => {
-      const current = prev.trainedSkills || [];
-      if (current.includes(skillId)) {
-        return { ...prev, trainedSkills: current.filter((id) => id !== skillId) };
-      } else {
-        if (current.length >= maxTrainedSkills) {
-          alert(`Você já atingiu o limite de ${maxTrainedSkills} perícias treinadas para esta classe!`);
-          return prev;
-        }
-        return { ...prev, trainedSkills: [...current, skillId] };
-      }
+  const handleAdjustSkillTraining = (skillId, amount) => {
+    setFormData((previous) => {
+      const currentIndex = SKILL_TRAINING_LEVEL_KEYS.indexOf(getSkillTrainingKey(previous, skillId));
+      const nextIndex = Math.max(0, Math.min(SKILL_TRAINING_LEVEL_KEYS.length - 1, currentIndex + amount));
+      return updateSkillTraining(previous, skillId, SKILL_TRAINING_LEVEL_KEYS[nextIndex]);
     });
+  };
+
+  const handleTogglePlayerSkill = (skillId) => {
+    const currentSkills = getTrainedSkillIds(formData);
+    if (currentSkills.includes(skillId)) {
+      setFormData((previous) => updateSkillTraining(previous, skillId, "nao_treinado"));
+      return;
+    }
+
+    const maxSkills = formData.characterClass === "Especialista" ? 6 : 2;
+    if (currentSkills.length >= maxSkills) {
+      showToast(`O limite desta classe é ${maxSkills} perícias treinadas.`, "error");
+      return;
+    }
+    setFormData((previous) => updateSkillTraining(previous, skillId, "treinado"));
   };
 
   // --- ARMAS ---
@@ -590,7 +650,8 @@ export default function CharacterModal() {
       humanityMax: Number(formData.humanityMax) || 20,
       humanityCurrent: Number(formData.humanityMax) || 20,
       movement: Number(formData.movement) || 6,
-      trainedSkills: formData.trainedSkills || [],
+      skillTraining: formData.skillTraining || getSkillTrainingMap(formData),
+      trainedSkills: getTrainedSkillIds(formData),
       baseAttributes: formData.baseAttributes,
       attributes: formData.attributes,
       weapons: formData.weapons.filter((w) => w.name && w.name.trim()),
@@ -633,6 +694,17 @@ export default function CharacterModal() {
     raceBonus: formData.race === "Argoniano" ? 2 : formData.race === "Rakshasa" ? 1 : 0,
     vulnerablePenalty: armorRules.vulnerable ? 2 : 0,
   };
+  const activeSkillTrainingKey = activeSkillModal
+    ? getSkillTrainingKey(formData, activeSkillModal.id)
+    : null;
+  const activeSkillTraining = activeSkillTrainingKey
+    ? SKILL_TRAINING_TIERS[activeSkillTrainingKey]
+    : null;
+  const activeSkillTrainingIndex = activeSkillTrainingKey
+    ? SKILL_TRAINING_LEVEL_KEYS.indexOf(activeSkillTrainingKey)
+    : -1;
+  const maxTrainedSkills = formData.characterClass === "Especialista" ? 6 : 2;
+  const trainedSkillCount = getTrainedSkillIds(formData).length;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-zinc-950/95 overflow-y-auto">
@@ -651,8 +723,38 @@ export default function CharacterModal() {
           </button>
         </div>
 
+        {editingCharacter && (
+          <nav
+            aria-label="Abas da edição da ficha"
+            className="flex shrink-0 gap-1 overflow-x-auto border-b border-zinc-800 bg-zinc-950/50 px-3 pt-2 sm:px-5"
+          >
+            {[
+              ["ficha", "Ficha", "fa-address-card"],
+              ["lore", "Lore", "fa-book-open"],
+              ["pericias", "Perícias", "fa-graduation-cap"],
+              ["efeitos", "Efeitos", "fa-wand-sparkles"],
+            ].map(([tab, label, icon]) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setActiveEditTab(tab)}
+                aria-pressed={activeEditTab === tab}
+                className={`shrink-0 rounded-t-lg border-x border-t px-3 py-2 text-xs font-bold transition ${
+                  activeEditTab === tab
+                    ? "border-zinc-700 bg-zinc-900 text-red-300"
+                    : "border-transparent text-zinc-500 hover:bg-zinc-900/60 hover:text-zinc-200"
+                }`}
+              >
+                <i className={`fa-solid ${icon} mr-1.5`}></i>{label}
+              </button>
+            ))}
+          </nav>
+        )}
+
         {/* Modal Form Scrollable Body */}
         <form onSubmit={handleSubmit} className="p-4 sm:p-6 overflow-y-auto space-y-6 flex-1">
+          {(!editingCharacter || activeEditTab === "ficha") && (
+            <>
           {/* 1. IDENTIFICAÇÃO & PILARES DO LIVRO */}
           <div className="bg-zinc-950/60 p-4 rounded-xl border border-zinc-800 space-y-4">
             <span className="block text-xs font-bold text-red-400 uppercase tracking-wider flex items-center gap-1.5">
@@ -734,6 +836,7 @@ export default function CharacterModal() {
                             defense: previous.defense || 10,
                             movement: previous.movement || 6,
                             initBonus: previous.initBonus || 0,
+                            skillTraining: getSkillTrainingMap({}),
                             trainedSkills: [],
                             consumables: [],
                           }
@@ -1047,45 +1150,183 @@ export default function CharacterModal() {
             </div>
           )}
 
-          {/* 2.1 PERÍCIAS TREINADAS DE GAIA (+5 BÔNUS) */}
-          {!isMonster && (
-            <div className="bg-zinc-950/60 p-4 rounded-xl border border-zinc-800 space-y-3">
-              <div className="flex flex-wrap justify-between items-center gap-2">
+            </>
+          )}
+
+          {editingCharacter && activeEditTab === "pericias" && (
+            <section className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4">
+              <h3 className="mb-1 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-red-400">
+                <i className="fa-solid fa-graduation-cap"></i> Perícias
+              </h3>
+              <p className="mb-3 text-[11px] text-zinc-500">
+                Ajuste os níveis com os botões ao lado dos diamantes. * indica perícia que exige treinamento.
+              </p>
+              <ul className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                {ECOS_SKILLS.map((skill) => {
+                  const trainingKey = getSkillTrainingKey(formData, skill.id);
+                  const training = SKILL_TRAINING_TIERS[trainingKey];
+                  const trainingIndex = SKILL_TRAINING_LEVEL_KEYS.indexOf(trainingKey);
+                  const isTrained = trainingKey !== "nao_treinado";
+
+                  return (
+                    <li key={skill.id} className="rounded-lg border border-zinc-800 bg-zinc-900/70 p-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="min-w-0 text-sm font-semibold text-zinc-100">
+                          {skill.name}
+                          {skill.trainedOnly && !isTrained && (
+                            <span className="ml-1 text-red-400" title="Exige treinamento" aria-label="exige treinamento">*</span>
+                          )}
+                        </span>
+                        <span className="shrink-0 rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-300">
+                          {skill.attr}
+                        </span>
+                      </div>
+                      <div className="mt-3 flex items-center justify-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => handleAdjustSkillTraining(skill.id, -1)}
+                          disabled={trainingIndex === 0}
+                          aria-label={`Diminuir nível de ${skill.name}`}
+                          className="h-7 w-7 rounded border border-zinc-700 bg-zinc-950 text-sm font-bold text-zinc-400 transition hover:border-zinc-500 hover:text-zinc-200 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          -
+                        </button>
+                        <div
+                          className="flex items-center justify-center gap-3"
+                          aria-label={`Nível de treinamento: ${training.label}`}
+                        >
+                          {SKILL_TRAINING_LEVEL_KEYS.map((levelKey, index) => {
+                            const level = SKILL_TRAINING_TIERS[levelKey];
+                            const isActive = index === trainingIndex;
+                            return (
+                              <span
+                                key={levelKey}
+                                role="img"
+                                aria-label={`${level.label}${isActive ? ", ativo" : ""}`}
+                                title={`${level.label} (+${level.bonus})`}
+                                className={`inline-flex h-4 w-4 rotate-45 items-center justify-center border ${
+                                  isActive ? "border-red-500 bg-red-950/50" : "border-zinc-600 bg-black"
+                                }`}
+                              >
+                                {isActive && <span className="h-2 w-2 bg-red-500" />}
+                              </span>
+                            );
+                          })}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleAdjustSkillTraining(skill.id, 1)}
+                          disabled={trainingIndex === SKILL_TRAINING_LEVEL_KEYS.length - 1}
+                          aria-label={`Aumentar nível de ${skill.name}`}
+                          className="h-7 w-7 rounded border border-red-900/70 bg-red-950/40 text-sm font-bold text-red-400 transition hover:border-red-600 hover:bg-red-950 hover:text-red-300 disabled:cursor-not-allowed disabled:border-zinc-700 disabled:bg-zinc-950 disabled:text-zinc-600 disabled:opacity-60"
+                        >
+                          +
+                        </button>
+                      </div>
+                      <p className={`mt-2 text-center text-[10px] font-semibold ${isTrained ? "text-red-300" : "text-zinc-500"}`}>
+                        {training.label} (+{training.bonus})
+                      </p>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+
+          {/* Seleção limitada de perícias para criação de personagens jogadores */}
+          {!editingCharacter && formData.type === "Jogador" && (
+            <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <span className="text-xs font-bold text-red-400 uppercase tracking-wider flex items-center gap-1.5">
+                  <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-red-400">
                     <i className="fa-solid fa-graduation-cap"></i> 2.1 Perícias Treinadas (+5 de Bônus Oficial)
                   </span>
-                  <p className="text-[11px] text-zinc-400 mt-0.5">
+                  <p className="mt-0.5 text-[11px] text-zinc-400">
                     {formData.characterClass === "Especialista"
-                      ? "Especialista: Começa com 2 perícias iniciais + 4 perícias treinadas adicionais de classe (Total: 6)."
-                      : "Personagens iniciam com 2 perícias treinadas à sua escolha (concedem +5 no teste)."}
+                      ? "Especialista: começa com 2 perícias iniciais + 4 adicionais de classe (total: 6)."
+                      : "Personagens iniciam com 2 perícias treinadas à sua escolha."}
                   </p>
                 </div>
-                <div
-                  className={`text-xs font-mono font-bold px-2.5 py-1 rounded border flex items-center gap-1.5 ${
-                    (formData.trainedSkills || []).length === maxTrainedSkills
-                      ? "bg-emerald-950 text-emerald-400 border-emerald-800"
-                      : "bg-zinc-900 text-zinc-300 border-zinc-800"
-                  }`}
-                >
-                  <span>Perícias:</span>
-                  <span>
-                    {(formData.trainedSkills || []).length} / {maxTrainedSkills}
-                  </span>
+                <div className="flex items-center gap-1.5 rounded border border-emerald-800 bg-emerald-950 px-2.5 py-1 font-mono text-xs font-bold text-emerald-400">
+                  Perícias: {trainedSkillCount} / {maxTrainedSkills}
                 </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2 pt-1 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+                {ECOS_SKILLS.map((skill) => {
+                  const isTrained = getSkillTrainingKey(formData, skill.id) !== "nao_treinado";
+                  return (
+                    <div
+                      key={skill.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => handleTogglePlayerSkill(skill.id)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          handleTogglePlayerSkill(skill.id);
+                        }
+                      }}
+                      className={`group relative flex h-14 cursor-pointer select-none flex-col justify-between rounded-lg border p-2 text-left text-xs transition ${
+                        isTrained
+                          ? "border-red-700 bg-red-950/60 text-red-200 shadow-sm"
+                          : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                      }`}
+                    >
+                      <div className="flex w-full items-center justify-between gap-1">
+                        <span className="flex-1 truncate text-[11px] font-semibold" title={skill.name}>{skill.name}</span>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <span className="rounded border border-zinc-800 bg-zinc-950 px-1 font-mono text-[9px] text-zinc-500">{skill.attr}</span>
+                          <button
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setActiveSkillModal(skill);
+                            }}
+                            className="rounded p-0.5 text-zinc-500 transition hover:bg-zinc-800 hover:text-cyan-400"
+                            title={`Ver descrição de ${skill.name}`}
+                          >
+                            <i className="fa-solid fa-circle-info text-[11px]"></i>
+                          </button>
+                        </div>
+                      </div>
+                      <div className="mt-1 flex w-full items-center justify-between text-[10px]">
+                        <span className={isTrained ? "font-bold text-red-400" : "text-zinc-500"}>
+                          {isTrained ? "+5 Treinado" : "+0 Base"}
+                        </span>
+                        <i className={`fa-solid ${isTrained ? "fa-check text-red-400" : "fa-plus text-zinc-600"}`}></i>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Progressão livre de perícias durante a criação de NPCs */}
+          {!editingCharacter && formData.type === "NPC" && (
+            <div className="bg-zinc-950/60 p-4 rounded-xl border border-zinc-800 space-y-3">
+              <div>
+                <span className="text-xs font-bold text-red-400 uppercase tracking-wider flex items-center gap-1.5">
+                  <i className="fa-solid fa-graduation-cap"></i> 2.1 Níveis de perícia
+                </span>
+                <p className="text-[11px] text-zinc-400 mt-0.5">
+                  Escolha qualquer nível para cada perícia. O bônus selecionado é aplicado automaticamente nos testes.
+                </p>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2 pt-1">
                 {ECOS_SKILLS.map((sk) => {
-                  const isTrained = (formData.trainedSkills || []).includes(sk.id);
+                  const trainingKey = getSkillTrainingKey(formData, sk.id);
+                  const training = SKILL_TRAINING_TIERS[trainingKey];
+                  const isTrained = trainingKey !== "nao_treinado";
+                  const trainingIndex = SKILL_TRAINING_LEVEL_KEYS.indexOf(trainingKey);
                   return (
                     <div
                       key={sk.id}
-                      onClick={() => handleToggleSkill(sk.id)}
-                      className={`text-left p-2 rounded-lg border transition text-xs flex flex-col justify-between h-14 cursor-pointer select-none group relative ${
+                      className={`p-2 rounded-lg border transition text-xs flex flex-col justify-between min-h-20 group relative ${
                         isTrained
                           ? "bg-red-950/60 border-red-700 text-red-200 shadow-sm"
-                          : "bg-zinc-900 border-zinc-800 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                          : "bg-zinc-900 border-zinc-800 text-zinc-400"
                       }`}
                     >
                       <div className="flex items-center justify-between w-full gap-1">
@@ -1107,9 +1348,30 @@ export default function CharacterModal() {
                           </button>
                         </div>
                       </div>
-                      <div className="flex items-center justify-between w-full text-[10px] mt-1">
-                        <span className={isTrained ? "text-red-400 font-bold" : "text-zinc-500"}>{isTrained ? "+5 Treinado" : "+0 Base"}</span>
-                        <i className={`fa-solid ${isTrained ? "fa-check text-red-400" : "fa-plus text-zinc-600"}`}></i>
+                      <div className="mt-2 space-y-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <button
+                            type="button"
+                            onClick={() => handleAdjustSkillTraining(sk.id, -1)}
+                            disabled={trainingIndex === 0}
+                            aria-label={`Diminuir nível de ${sk.name}`}
+                            className="h-6 w-6 shrink-0 rounded border border-zinc-700 bg-zinc-950 text-sm font-bold text-zinc-400 transition hover:border-zinc-500 hover:text-zinc-200 disabled:cursor-not-allowed disabled:opacity-40"
+                          >
+                            -
+                          </button>
+                          <span className={`min-w-0 truncate text-center text-[10px] font-semibold ${isTrained ? "text-red-300" : "text-zinc-400"}`}>
+                            {training.label} (+{training.bonus})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleAdjustSkillTraining(sk.id, 1)}
+                            disabled={trainingIndex === SKILL_TRAINING_LEVEL_KEYS.length - 1}
+                            aria-label={`Aumentar nível de ${sk.name}`}
+                            className="h-6 w-6 shrink-0 rounded border border-red-900/70 bg-red-950/40 text-sm font-bold text-red-400 transition hover:border-red-600 hover:bg-red-950 hover:text-red-300 disabled:cursor-not-allowed disabled:border-zinc-700 disabled:bg-zinc-950 disabled:text-zinc-600 disabled:opacity-60"
+                          >
+                            +
+                          </button>
+                        </div>
                       </div>
                     </div>
                   );
@@ -1118,6 +1380,8 @@ export default function CharacterModal() {
             </div>
           )}
 
+          {(!editingCharacter || activeEditTab === "ficha") && (
+            <>
           {/* 3. ESTATÍSTICAS DERIVADAS & COMBATE (ALINHAMENTO 100% CORRIGIDO) */}
           {isMonster ? (
             <div className="bg-zinc-950/60 p-4 rounded-xl border border-amber-900/40 space-y-4">
@@ -1719,8 +1983,12 @@ export default function CharacterModal() {
               </div>
             </div>
           )}
+
+            </>
+          )}
+
           {/* 7. PASSIVAS & NOTAS */}
-          {!isMonster && (
+          {(!editingCharacter || activeEditTab === "efeitos") && (!isMonster || editingCharacter) && (
             <div className={`grid grid-cols-1 gap-4 ${isMonster ? "" : "md:grid-cols-2"}`}>
               <div>
                 <div className="flex justify-between items-center mb-1">
@@ -1760,7 +2028,7 @@ export default function CharacterModal() {
 
               <div>
                 <label className="block text-xs font-semibold text-zinc-300 mb-1">
-                  <i className="fa-solid fa-book text-zinc-400 me-1"></i> Equipamentos / Moedas (EC) / Lore
+                  <i className="fa-solid fa-book text-zinc-400 me-1"></i> Equipamentos / Moedas (EC) / Outras anotações
                 </label>
                 <textarea
                   rows={4}
@@ -1771,6 +2039,37 @@ export default function CharacterModal() {
                 ></textarea>
               </div>
             </div>
+          )}
+
+          {(!editingCharacter || activeEditTab === "lore") && (
+          <section className="bg-zinc-950/60 p-4 rounded-xl space-y-3 border border-emerald-950/40">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+              <i className="fa-solid fa-book-open me-1.5"></i>Lore do Personagem
+            </h3>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {CHARACTER_LORE_FIELDS.map((field) => (
+                <div key={field.key}>
+                  <label
+                    htmlFor={`character-${field.key}`}
+                    className="mb-1 block text-[11px] font-semibold text-zinc-300"
+                  >
+                    {field.title}
+                  </label>
+                  <p className="mb-1.5 text-[10px] leading-relaxed text-zinc-500">{field.prompt}</p>
+                  <textarea
+                    id={`character-${field.key}`}
+                    rows={4}
+                    value={formData[field.key] || ""}
+                    onChange={(e) => setFormData((previous) => ({
+                      ...previous,
+                      [field.key]: e.target.value,
+                    }))}
+                    className="w-full resize-y rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 text-xs text-zinc-200 focus:border-red-600 focus:outline-none"
+                  />
+                </div>
+              ))}
+            </div>
+          </section>
           )}
 
           {/* Botões do Rodapé */}
@@ -1858,26 +2157,37 @@ export default function CharacterModal() {
                 </div>
                 <div className="bg-zinc-950/60 p-2.5 rounded-xl border border-zinc-800">
                   <span className="text-zinc-500 block text-[10px] font-semibold">Bônus de Treinamento</span>
-                  <strong className="text-emerald-400 font-bold text-xs mt-0.5 block">+5 no teste de D20</strong>
+                  <strong className="text-emerald-400 font-bold text-xs mt-0.5 block">
+                    {`${SKILL_TRAINING_TIERS[getSkillTrainingKey(formData, activeSkillModal.id)].label} (+${SKILL_TRAINING_TIERS[getSkillTrainingKey(formData, activeSkillModal.id)].bonus}) no teste de D20`}
+                  </strong>
                 </div>
               </div>
 
-              {/* Rodapé com Ação e Fechar */}
               <div className="pt-2 flex justify-between items-center border-t border-zinc-800 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleToggleSkill(activeSkillModal.id);
-                  }}
-                  className={`text-xs font-bold px-3.5 py-1.5 rounded-lg border transition flex items-center gap-1.5 ${
-                    (formData.trainedSkills || []).includes(activeSkillModal.id)
-                      ? "bg-red-950/80 border-red-700 text-red-300 hover:bg-red-900"
-                      : "bg-emerald-950/80 border-emerald-700 text-emerald-300 hover:bg-emerald-900"
-                  }`}
-                >
-                  <i className={`fa-solid ${(formData.trainedSkills || []).includes(activeSkillModal.id) ? "fa-xmark" : "fa-check"}`}></i>
-                  {(formData.trainedSkills || []).includes(activeSkillModal.id) ? "Remover Treinamento" : "Treinar Perícia (+5)"}
-                </button>
+                <div className="flex flex-1 items-center gap-2 text-[11px] text-zinc-400">
+                  <span>Nível:</span>
+                  <button
+                    type="button"
+                    onClick={() => handleAdjustSkillTraining(activeSkillModal.id, -1)}
+                    disabled={activeSkillTrainingIndex === 0}
+                    aria-label={`Diminuir nível de ${activeSkillModal.name}`}
+                    className="h-7 w-7 rounded border border-zinc-700 bg-zinc-900 text-sm font-bold text-zinc-200 transition hover:border-red-700 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    -
+                  </button>
+                  <strong className="min-w-28 text-center text-xs text-red-300">
+                    {activeSkillTraining.label} (+{activeSkillTraining.bonus})
+                  </strong>
+                  <button
+                    type="button"
+                    onClick={() => handleAdjustSkillTraining(activeSkillModal.id, 1)}
+                    disabled={activeSkillTrainingIndex === SKILL_TRAINING_LEVEL_KEYS.length - 1}
+                    aria-label={`Aumentar nível de ${activeSkillModal.name}`}
+                    className="h-7 w-7 rounded border border-zinc-700 bg-zinc-900 text-sm font-bold text-zinc-200 transition hover:border-red-700 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    +
+                  </button>
+                </div>
 
                 <button
                   type="button"

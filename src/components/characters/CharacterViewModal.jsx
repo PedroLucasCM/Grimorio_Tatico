@@ -11,6 +11,9 @@ import {
   ECOS_RACES,
   ECOS_SKILLS,
   SKILL_TRAINING_TIERS,
+  getSkillTrainingKey,
+  getSkillTrainingBonus,
+  isSkillTrained,
   buildPermanentPassiveEffects,
   getArmorRules,
   getArmorAdjustedStats,
@@ -22,6 +25,7 @@ import { useToast } from '../../context/ToastContext.jsx';
 import { useProfiles } from '../../context/ProfileContext.jsx';
 import { getCanonicalConditionName, getConditionColor, WEAPON_BUFFS } from '../../constants/conditions.js';
 import { ELEMENTAL_DAMAGE_TYPES } from '../../constants/weaponEffects.js';
+import { CHARACTER_LORE_FIELDS } from '../../constants/characterLore.js';
 
 const ATTRIBUTE_LABELS = [
   ['for', 'FOR', 'Força'],
@@ -194,7 +198,6 @@ export default function CharacterViewModal({ readOnly = false }) {
   const weapons = Array.isArray(character.weapons) ? character.weapons.filter((item) => item.name) : [];
   const consumables = Array.isArray(character.consumables) ? character.consumables.filter((item) => item.name) : [];
   const spells = Array.isArray(character.spells) ? character.spells.filter((item) => item.name) : [];
-  const trainedSkills = Array.isArray(character.trainedSkills) ? character.trainedSkills : [];
   const generatedPassiveEffects = buildPermanentPassiveEffects(
     character.race,
     effectiveCharacterClass,
@@ -241,14 +244,14 @@ export default function CharacterViewModal({ readOnly = false }) {
       ?? (attributeKey === 'vig' ? attributes.con : undefined)
       ?? (attributeKey === 'pre' ? attributes.sab : undefined)
       ?? 1;
-    const isTrained = skill ? trainedSkills.includes(skill.id) : false;
+    const isTrained = skill ? isSkillTrained(character, skill.id) : false;
 
     if (skill?.trainedOnly && !isTrained) {
       showToast(`${skill.name} só pode ser testada com treinamento.`, 'error');
       return;
     }
 
-    const trainingBonus = isTrained ? SKILL_TRAINING_TIERS.treinado.bonus : 0;
+    const trainingBonus = skill ? getSkillTrainingBonus(character, skill.id) : 0;
     const armorPenalty = (armorRules.skillPenalties?.[skill?.id] || 0)
       - (armorRules.overloaded && ['for', 'agi', 'vig'].includes(attributeKey) ? 2 : 0);
     const modifier = trainingBonus + armorPenalty;
@@ -363,6 +366,7 @@ export default function CharacterViewModal({ readOnly = false }) {
         <nav aria-label="Abas da ficha" className="flex shrink-0 gap-1 border-b border-zinc-800 bg-zinc-950/50 px-3 pt-2 sm:px-5">
           {[
             ['ficha', 'Ficha', 'fa-address-card'],
+            ['lore', 'Lore', 'fa-book-open'],
             ['pericias', 'Perícias', 'fa-graduation-cap'],
             ['efeitos', 'Efeitos', 'fa-wand-sparkles'],
           ].map(([tab, label, icon]) => (
@@ -575,6 +579,20 @@ export default function CharacterViewModal({ readOnly = false }) {
             </div>
           </Section>
             </>
+          ) : activeTab === 'lore' ? (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {CHARACTER_LORE_FIELDS.map((field) => {
+                const value = typeof character[field.key] === 'string' ? character[field.key] : '';
+                return (
+                  <Section key={field.key} title={field.title} icon="fa-book-open">
+                    <p className="mb-2 text-[11px] leading-relaxed text-zinc-500">{field.prompt}</p>
+                    {value.trim()
+                      ? <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-200">{value}</p>
+                      : <p className="text-xs italic text-zinc-500">Ainda não preenchido.</p>}
+                  </Section>
+                );
+              })}
+            </div>
           ) : activeTab === 'pericias' ? (
             <Section title="Perícias" icon="fa-graduation-cap">
               <p className="mb-3 text-[11px] text-zinc-500">
@@ -582,8 +600,8 @@ export default function CharacterViewModal({ readOnly = false }) {
               </p>
               <ul className="grid grid-cols-1 gap-2 md:grid-cols-2">
                 {ECOS_SKILLS.map((skill) => {
-                  const isTrained = trainedSkills.includes(skill.id);
-                  const activeTrainingKey = isTrained ? 'treinado' : 'nao_treinado';
+                  const activeTrainingKey = getSkillTrainingKey(character, skill.id);
+                  const isTrained = activeTrainingKey !== 'nao_treinado';
                   const activeTraining = SKILL_TRAINING_TIERS[activeTrainingKey];
 
                   return (
