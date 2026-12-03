@@ -27,6 +27,7 @@ import {
 import { ALL_CONDITIONS, WEAPON_BUFFS } from "../../constants/conditions.js";
 import { ELEMENTAL_DAMAGE_TYPES } from "../../constants/weaponEffects.js";
 import { CHARACTER_LORE_FIELDS } from "../../constants/characterLore.js";
+import { getWeaponPrimaryAttribute } from "../../utils/weaponAttributes.js";
 
 const SKILL_TRAINING_LEVEL_KEYS = Object.keys(SKILL_TRAINING_TIERS);
 const PRIMARY_ATTRIBUTE_OPTIONS = [
@@ -244,8 +245,11 @@ export default function CharacterModal() {
         trainedSkills: getTrainedSkillIds(editingCharacter),
         weapons:
           Array.isArray(editingCharacter.weapons) && editingCharacter.weapons.length > 0
-            ? editingCharacter.weapons
-            : [{ name: "", hitBonus: 0, dice: "1d6", baseDamage: 0 }],
+            ? editingCharacter.weapons.map((weapon) => ({
+                ...weapon,
+                attr: getWeaponPrimaryAttribute(weapon),
+              }))
+            : [{ name: "", hitBonus: 0, dice: "1d6", baseDamage: 0, attr: "FOR" }],
         spells: Array.isArray(editingCharacter.spells)
           ? editingCharacter.spells.map((spell) => ({
               ...spell,
@@ -528,7 +532,10 @@ export default function CharacterModal() {
       attributes: preset.attributes,
       skillTraining: getSkillTrainingMap({}),
       trainedSkills: [],
-      weapons: preset.weapons.map((weapon) => ({ ...weapon })),
+      weapons: preset.weapons.map((weapon) => ({
+        ...weapon,
+        attr: getWeaponPrimaryAttribute(weapon),
+      })),
       spells: preset.spells.map((spell) => ({
         ...spell,
         attr: normalizePrimaryAttribute(spell.attr),
@@ -587,11 +594,15 @@ export default function CharacterModal() {
       buffTarget: "attacker",
     },
   ) => {
+    const normalizedWeapon = {
+      ...weapon,
+      attr: getWeaponPrimaryAttribute(weapon),
+    };
     setFormData((prev) => {
       if (prev.weapons.length === 1 && !prev.weapons[0].name.trim()) {
-        return { ...prev, weapons: [weapon] };
+        return { ...prev, weapons: [normalizedWeapon] };
       }
-      return { ...prev, weapons: [...prev.weapons, weapon] };
+      return { ...prev, weapons: [...prev.weapons, normalizedWeapon] };
     });
   };
 
@@ -1676,7 +1687,10 @@ export default function CharacterModal() {
                         dice: preset.dado || preset.damageDice || preset.dice || "1d6",
                         baseDamage: preset.danoBase || preset.baseDamage || 0,
                         type: preset.tipoDano || preset.type || "cortante",
-                        attr: preset.atributo || preset.attr || "FOR",
+                        attr: getWeaponPrimaryAttribute({
+                          name: preset.nome || preset.name,
+                          attr: preset.atributo || preset.attr,
+                        }),
                         skill: preset.pericia || preset.skill || "Luta",
                       });
                     }
@@ -1689,7 +1703,7 @@ export default function CharacterModal() {
                     const price = w.preco || w.price;
                     return (
                       <option key={idx} value={w.nome || w.name}>
-                        {w.nome || w.name} ({w.dado || w.damageDice || w.dice} - {w.atributo || w.attr || "FOR"}
+                        {w.nome || w.name} ({w.dado || w.damageDice || w.dice} - {getWeaponPrimaryAttribute(w)}
                         {price ? ` | ${price}` : ""})
                       </option>
                     );
@@ -1728,14 +1742,14 @@ export default function CharacterModal() {
                   </div>
                   <div className="w-20">
                     <select
-                      value={w.attr || "FOR"}
+                      aria-label={`Atributo principal de ${w.name || "esta arma"}`}
+                      value={getWeaponPrimaryAttribute(w)}
                       onChange={(e) => handleWeaponChange(idx, "attr", e.target.value)}
                       className="w-full bg-zinc-950 border border-zinc-800 rounded px-1.5 py-1 text-zinc-300"
                     >
-                      <option value="FOR">FOR</option>
-                      <option value="AGI">AGI</option>
-                      <option value="INT">INT</option>
-                      <option value="PRE">PRE</option>
+                      {PRIMARY_ATTRIBUTE_OPTIONS.map(({ id }) => (
+                        <option key={id} value={id}>{id}</option>
+                      ))}
                     </select>
                   </div>
                   <div className="w-24">

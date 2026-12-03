@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useCombat } from '../../context/CombatContext.jsx';
 import { getCanonicalConditionName, getConditionColor, normalizeConditionName } from '../../constants/conditions.js';
 import { isSkillTrained } from '../../constants/rules.js';
+import { getWeaponPrimaryAttribute } from '../../utils/weaponAttributes.js';
 
 function isRangedWeapon(weapon) {
   const range = String(weapon.range || weapon.rangeType || '').toLowerCase();
@@ -86,18 +87,7 @@ export default function TargetModal() {
   let isGroupAllowed = false;
 
   if (type === 'weapon') {
-    let attrKey = 'FOR';
-    const rawAttr = (weapon.attr || weapon.atributo || '').toUpperCase();
-    if (rawAttr.includes('AGI') || rawAttr.includes('DES')) attrKey = 'AGI';
-    else if (rawAttr.includes('INT')) attrKey = 'INT';
-    else if (rawAttr.includes('PRE') || rawAttr.includes('SAB')) attrKey = 'PRE';
-    else if (rawAttr.includes('VIG') || rawAttr.includes('CON')) attrKey = 'VIG';
-    else {
-      const wName = (weapon.name || '').toLowerCase();
-      if (wName.includes('arco') || wName.includes('rapieira') || wName.includes('adaga') || wName.includes('katana') || wName.includes('faca')) {
-        attrKey = 'AGI';
-      }
-    }
+    const attrKey = getWeaponPrimaryAttribute(weapon);
     const attrVal = actor.attributes?.[attrKey.toLowerCase()] ?? 1;
     const diceInfo = attrVal === 0 ? '2d20 (menor)' : `${attrVal}d20 (maior)`;
 

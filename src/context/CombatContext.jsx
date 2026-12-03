@@ -19,6 +19,7 @@ import {
 import { ALL_CONDITIONS, getCanonicalConditionName, normalizeConditionName, WEAPON_BUFFS } from '../constants/conditions.js';
 import { CONSUMABLE_PRESETS, SPELL_PRESETS } from '../constants/presets.js';
 import { ELEMENTAL_DAMAGE_TYPES } from '../constants/weaponEffects.js';
+import { getWeaponAttributeKey } from '../utils/weaponAttributes.js';
 
 const CombatContext = createContext(null);
 
@@ -1725,22 +1726,7 @@ export function CombatProvider({ children }) {
 
     // 1. ATAQUE COM ARMA (MECÂNICA OFICIAL ECOS DE GAIA: Xd20 pegando o maior)
     if (type === 'weapon') {
-      // 1.1 Identifica atributo da arma (FOR, AGI, INT, PRE, VIG)
-      let attrKey = 'for';
-      const rawAttr = (weapon.attr || weapon.atributo || '').toUpperCase();
-      if (rawAttr.includes('AGI') || rawAttr.includes('DES')) attrKey = 'agi';
-      else if (rawAttr.includes('INT')) attrKey = 'int';
-      else if (rawAttr.includes('PRE') || rawAttr.includes('SAB')) attrKey = 'pre';
-      else if (rawAttr.includes('VIG') || rawAttr.includes('CON')) attrKey = 'vig';
-      else {
-        const wName = (weapon.name || '').toLowerCase();
-        if (wName.includes('arco') || wName.includes('rapieira') || wName.includes('adaga') || wName.includes('katana') || wName.includes('faca')) {
-          attrKey = 'agi';
-        } else if (wName.includes('cajado')) {
-          attrKey = 'int';
-        }
-      }
-
+      const attrKey = getWeaponAttributeKey(weapon);
       let attrVal = actor.attributes?.[attrKey] ?? 1;
       if (useExtraEffort) {
         attrVal += 1; // Esforço Extra (+1d20)

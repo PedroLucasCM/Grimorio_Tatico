@@ -26,6 +26,7 @@ import { useProfiles } from '../../context/ProfileContext.jsx';
 import { getCanonicalConditionName, getConditionColor, WEAPON_BUFFS } from '../../constants/conditions.js';
 import { ELEMENTAL_DAMAGE_TYPES } from '../../constants/weaponEffects.js';
 import { CHARACTER_LORE_FIELDS } from '../../constants/characterLore.js';
+import { getWeaponPrimaryAttribute } from '../../utils/weaponAttributes.js';
 
 const ATTRIBUTE_LABELS = [
   ['for', 'FOR', 'Força'],
@@ -487,7 +488,7 @@ export default function CharacterViewModal({ readOnly = false }) {
                         <span className="font-mono text-xs text-amber-300">{weapon.dice || '—'}</span>
                       </div>
                       <p className="mt-1 text-[11px] text-zinc-500">
-                        {[weapon.type, weapon.attr, weapon.skill, weapon.hitBonus ? `+${weapon.hitBonus} acerto` : null]
+                        {[weapon.type, getWeaponPrimaryAttribute(weapon), weapon.skill, weapon.hitBonus ? `+${weapon.hitBonus} acerto` : null]
                           .filter(Boolean)
                           .join(' · ') || 'Arma'}
                       </p>
