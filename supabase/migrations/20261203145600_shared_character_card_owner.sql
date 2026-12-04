@@ -29,7 +29,7 @@ begin
       new.campaign_id,
       new.name,
       coalesce(new.sheet_data ->> 'race', ''),
-      case when new.character_type = 'Jogador' then new.owner_user_id else null end,
+      new.owner_user_id,
       new.character_type = 'Jogador'
     )
     on conflict (character_id) do update
@@ -61,7 +61,7 @@ select
   characters.campaign_id,
   characters.name,
   coalesce(characters.sheet_data ->> 'race', ''),
-  case when characters.character_type = 'Jogador' then characters.owner_user_id else null end,
+  characters.owner_user_id,
   characters.character_type = 'Jogador'
 from public.characters as characters
 where characters.sheet_data ->> 'showToPlayers' = 'true'

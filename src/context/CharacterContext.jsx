@@ -159,7 +159,7 @@ export function CharacterProvider({ children }) {
 
     const { data, error } = await supabase
       .from('shared_character_cards')
-      .select('character_id, name, race, owner_profile_id, is_player_character')
+      .select('character_id, name, race, owner_profile_id')
       .eq('campaign_id', activeCampaignId);
 
     if (error) {
@@ -176,13 +176,11 @@ export function CharacterProvider({ children }) {
       name,
       race,
       owner_profile_id,
-      is_player_character,
     }) => ({
       id: character_id,
       name,
       race,
       ownerProfileId: owner_profile_id || '',
-      isPlayerCharacter: is_player_character === true,
     })));
   }, [activeCampaignId, isMaster, showToast, useRemoteStorage, user]);
 

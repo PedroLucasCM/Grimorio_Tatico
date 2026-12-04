@@ -162,7 +162,7 @@ begin
       new.campaign_id,
       new.name,
       coalesce(new.sheet_data ->> 'race', ''),
-      case when new.character_type = 'Jogador' then new.owner_user_id else null end,
+      new.owner_user_id,
       new.character_type = 'Jogador'
     )
     on conflict (character_id) do update

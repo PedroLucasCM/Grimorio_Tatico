@@ -115,9 +115,7 @@ export default function CharacterCard({
                 </span>
               )}
               <span className="text-[11px] font-semibold text-zinc-500">
-                {restricted && !character.isPlayerCharacter
-                  ? '?'
-                  : <><i className="fa-solid fa-user-tag me-1"></i>Dono: {ownerName}</>}
+                <><i className="fa-solid fa-user-tag me-1"></i>Dono: {ownerName}</>
               </span>
             </div>
           </div>
