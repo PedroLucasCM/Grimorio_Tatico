@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Catálogo pessoal de poderes de Tormenta20",
+  "type": "object",
+  "required": ["schemaVersion", "systemId", "categories", "powers"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "systemId": { "const": "tormenta20" },
+    "categories": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "label"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "label": { "type": "string", "minLength": 1 }
+        },
+        "additionalProperties": false
+      }
+    },
+    "powers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "categoryId"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "minLength": 1 },
+          "categoryId": {
+            "enum": [
+              "class",
+              "combat",
+              "destiny",
+              "magic",
+              "torment",
+              "granted",
+              "racial",
+              "origin",
+              "other"
+            ]
+          },
+          "className": { "type": ["string", "null"] },
+          "requirements": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "notes": { "type": "string" },
+          "sourceReference": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

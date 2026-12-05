@@ -21,6 +21,7 @@ import { useFeed } from '../../context/FeedContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useProfiles } from '../../context/ProfileContext.jsx';
 import { getCanonicalConditionName, getConditionColor } from '../../constants/conditions.js';
+import TormentaCharacterViewModal from './TormentaCharacterViewModal.jsx';
 
 const ATTRIBUTE_LABELS = [
   ['for', 'FOR', 'Força'],
@@ -136,7 +137,15 @@ function isPositiveEffect(name) {
   return /amparado|ben[cç][aã]o|buff|bonus|b[oô]nus|energiz|focado|fortific|inspirad|invisivel|oculto|proteg|regener|vigor|agiliz/.test(normalized);
 }
 
-export default function CharacterViewModal({ readOnly = false }) {
+export default function CharacterViewModal(props) {
+  const { activeCampaign } = useProfiles();
+  if (activeCampaign?.system_id === 'tormenta20') {
+    return <TormentaCharacterViewModal {...props} />;
+  }
+  return <EcosCharacterViewModal {...props} />;
+}
+
+function EcosCharacterViewModal({ readOnly = false }) {
   const { viewingCharacter, closeViewModal, updateCharacterStats, exportCharacter } = useCharacters();
   const { addDiceLog } = useDice();
   const { addFeedEvent, revealDiceFeed, lowerFeed } = useFeed();

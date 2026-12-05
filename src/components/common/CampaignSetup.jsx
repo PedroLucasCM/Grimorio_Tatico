@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useProfiles } from '../../context/ProfileContext.jsx';
+import { DEFAULT_SYSTEM_ID, GAME_SYSTEMS, getGameSystem } from '../../systems/index.js';
 
 const inputClassName = 'w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-red-600 focus:outline-none';
 
@@ -15,6 +16,7 @@ export default function CampaignSetup() {
     retryWorkspace,
   } = useProfiles();
   const [campaignName, setCampaignName] = useState('');
+  const [systemId, setSystemId] = useState(DEFAULT_SYSTEM_ID);
   const [inviteCode, setInviteCode] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -25,7 +27,7 @@ export default function CampaignSetup() {
     setError('');
     setSubmitting(true);
     try {
-      const result = await createCampaign(campaignName);
+      const result = await createCampaign(campaignName, systemId);
       if (!result.ok) {
         setError(result.error);
         return;
@@ -107,6 +109,9 @@ export default function CampaignSetup() {
                       >
                         <div className="min-w-0">
                           <p className="truncate font-bold text-sm text-zinc-100">{campaign.name}</p>
+                          <p className="mt-1 text-xs text-zinc-400">
+                            {getGameSystem(campaign.system_id)?.name || 'Sistema não reconhecido'}
+                          </p>
                           <span
                             className={`mt-1 inline-block rounded px-2 py-0.5 text-[10px] font-bold uppercase ${
                               isMasterRole
@@ -138,6 +143,24 @@ export default function CampaignSetup() {
             <form onSubmit={handleCreate} className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/70 p-5">
               <h2 className="font-bold">Criar campanha como Mestre</h2>
               <input required maxLength={100} value={campaignName} onChange={(event) => setCampaignName(event.target.value)} placeholder="Nome da campanha" className={inputClassName} />
+              <label className="block space-y-1.5">
+                <span className="text-sm font-semibold text-zinc-300">Sistema de regras</span>
+                <select
+                  required
+                  value={systemId}
+                  onChange={(event) => setSystemId(event.target.value)}
+                  className={inputClassName}
+                >
+                  {GAME_SYSTEMS.map((system) => (
+                    <option key={system.id} value={system.id} disabled={!system.available}>
+                      {system.name}{system.version ? ` (${system.version})` : ''}{system.available ? '' : ' — em breve'}
+                    </option>
+                  ))}
+                </select>
+                <span className="block text-xs text-zinc-500">
+                  Os outros sistemas só ficarão selecionáveis quando suas fichas e regras forem implementadas.
+                </span>
+              </label>
               <button type="submit" disabled={submitting} className="rounded-lg bg-red-600 px-4 py-2 text-sm font-bold hover:bg-red-500 disabled:opacity-60">
                 Criar campanha
               </button>

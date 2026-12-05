@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase.js';
+import { DEFAULT_SYSTEM_ID, getGameSystem } from '../systems/index.js';
 
 const ACTIVE_CAMPAIGN_KEY_PREFIX = 'grimorio_active_campaign_';
 const ProfileContext = createContext(null);
@@ -88,7 +89,7 @@ export function ProfileProvider({ children }) {
         .maybeSingle(),
       supabase
         .from('campaign_members')
-        .select('campaign_id, member_role, campaigns(id, name)')
+        .select('campaign_id, member_role, campaigns(id, name, system_id)')
         .eq('user_id', userId),
     ]);
 
@@ -239,15 +240,19 @@ export function ProfileProvider({ children }) {
     setActiveCampaignId(null);
   }, [user?.id]);
 
-  const createCampaign = useCallback(async (name) => {
+  const createCampaign = useCallback(async (name, systemId = DEFAULT_SYSTEM_ID) => {
     if (!supabase || !user) return { ok: false, error: 'Entre na conta antes de criar uma campanha.' };
     const normalizedName = name.trim();
     if (!normalizedName) return { ok: false, error: 'Informe o nome da campanha.' };
+    const system = getGameSystem(systemId);
+    if (!system || !system.available) {
+      return { ok: false, error: 'Este sistema ainda não está disponível.' };
+    }
 
     const { data, error } = await supabase
       .from('campaigns')
-      .insert({ name: normalizedName, created_by: user.id })
-      .select('id, name')
+      .insert({ name: normalizedName, created_by: user.id, system_id: system.id })
+      .select('id, name, system_id')
       .single();
 
     if (error) return { ok: false, error: error.message };

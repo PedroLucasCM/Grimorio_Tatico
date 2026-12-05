@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "systemId": "tormenta20",
+  "categories": [
+    { "id": "class", "label": "Poder de classe" },
+    { "id": "combat", "label": "Poder de combate" },
+    { "id": "destiny", "label": "Poder de destino" },
+    { "id": "magic", "label": "Poder de magia" },
+    { "id": "torment", "label": "Poder da Tormenta" },
+    { "id": "granted", "label": "Poder concedido" },
+    { "id": "racial", "label": "Poder racial" },
+    { "id": "origin", "label": "Benefício de origem" },
+    { "id": "other", "label": "Outro" }
+  ],
+  "powers": []
+}

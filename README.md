@@ -10,6 +10,8 @@ Ficha digital e ferramenta de combate não oficial para o sistema de RPG Ecos de
 - Rolar dados e acompanhar eventos da sessão.
 - Salvar dados neste navegador e importar/exportar backups em JSON.
 - Entrar em contas Supabase; o Mestre pode gerenciar membros da campanha.
+- Cada campanha registra seu sistema de regras. Ecos de Gaia e a ficha de jogador de Tormenta20 Jogo do Ano estão disponíveis. A ficha T20 organiza a edição em abas de Construção do Personagem e Perícias & Poderes; calcula perícias como metade do nível (arredondada para baixo) + atributo-chave + bônus de treinamento (+2/+4/+6 nos níveis 1–6/7–14/15+), com escolhas de classe e Inteligência. Também oferece distribuição de atributos por pontos ou rolagem (incluindo modificadores de −2 para resultados 7 ou menores), acompanha XP/nível, registra o poder Aumento de Atributo quando escolhido, sugere o dinheiro inicial e calcula ajustes raciais, PV/PM, Defesa, deslocamento e Iniciativa. A criação por pontos aceita atributos-base de −1 a +4 conforme os custos da tabela. Atributos finais abaixo de −5 exibem o efeito correspondente, ignorando imunidades. Origens, devoções, poderes, magias, habilidades e equipamento podem ser registrados nos campos próprios ou como registros personalizados por personagem; o compêndio não vem pré-preenchido e efeitos específicos desses registros não são calculados automaticamente. Multiclasse ainda não é suportada. D&D continua como opção futura.
+- A estrutura do catálogo de poderes T20 está em [powers.catalog.json](./src/systems/tormenta20/powers.catalog.json), validada por [powers.catalog.schema.json](./src/systems/tormenta20/powers.catalog.schema.json). Ela define categorias e campos para registros próprios/licenciados; a lista está vazia e ainda não é carregada pela interface.
 - O Mestre pode atribuir cada ficha a um perfil.
 
 As contas, campanhas e membros usam Supabase. As fichas e o combate ainda ficam no armazenamento local deste navegador; por enquanto, não são sincronizados entre dispositivos.
@@ -18,7 +20,10 @@ As contas, campanhas e membros usam Supabase. As fichas e o combate ainda ficam 
 
 1. Copie `.env.example` para `.env.local` e preencha `VITE_SUPABASE_URL` e `VITE_SUPABASE_PUBLISHABLE_KEY` com os valores do projeto Supabase.
 2. Reinicie o Vite depois de salvar o arquivo de ambiente.
-3. Execute [supabase/schema.sql](./supabase/schema.sql) uma vez no SQL Editor do projeto.
+3. Em um projeto Supabase novo, execute [supabase/schema.sql](./supabase/schema.sql) uma vez no SQL Editor.
+   Se o banco já foi configurado com uma versão anterior do Grimório, execute
+   [supabase/migrations/20261205000000_add_campaign_system.sql](./supabase/migrations/20261205000000_add_campaign_system.sql)
+   em vez de executar o schema inicial novamente. Campanhas existentes receberão Ecos de Gaia como padrão.
 4. Entre no Supabase CLI, vincule este repositório ao projeto e implante a função usada para criar/editar contas de jogadores:
 
    ```powershell

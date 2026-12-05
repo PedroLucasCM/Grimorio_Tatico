@@ -23,53 +23,26 @@ import {
   getArmorRules,
   getArmorAdjustedStats,
 } from "../../constants/rules.js";
+import { getGameSystem } from "../../systems/index.js";
+import TormentaCharacterModal from "./TormentaCharacterModal.jsx";
+import optimizeAvatar from "../../utils/optimizeAvatar.js";
 
 function buildPassiveEffectList(raceId, className, godId, lineageId = "") {
   return buildPermanentPassiveEffects(raceId, className, lineageId, godId);
 }
 
-async function optimizeAvatar(file) {
-  if (!file.type.startsWith('image/')) {
-    throw new Error('Selecione um arquivo de imagem válido.');
-  }
-  if (file.size > 10 * 1024 * 1024) {
-    throw new Error('A imagem deve ter no máximo 10 MB.');
-  }
-
-  const imageUrl = URL.createObjectURL(file);
-  try {
-    const image = new Image();
-    await new Promise((resolve, reject) => {
-      image.onload = resolve;
-      image.onerror = () => reject(new Error('Não foi possível abrir esta imagem.'));
-      image.src = imageUrl;
-    });
-
-    if (!image.naturalWidth || !image.naturalHeight || image.naturalWidth * image.naturalHeight > 40000000) {
-      throw new Error('A resolução da imagem é muito alta para processar.');
-    }
-
-    const scale = Math.min(1, 512 / Math.max(image.naturalWidth, image.naturalHeight));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('Não foi possível processar esta imagem.');
-
-    context.fillStyle = '#18181b';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/jpeg', 0.82);
-  } finally {
-    URL.revokeObjectURL(imageUrl);
-  }
+export default function CharacterModal() {
+  const { activeCampaign } = useProfiles();
+  if (activeCampaign?.system_id === "tormenta20") return <TormentaCharacterModal />;
+  return <EcosCharacterModal />;
 }
 
-export default function CharacterModal() {
+function EcosCharacterModal() {
   const { isModalOpen, editingCharacter, closeModal, saveCharacter, compendiumWeapons, compendiumSpells, compendiumConsumables } = useCharacters();
   const { showToast } = useToast();
-  const { profiles, currentProfile, isMaster } = useProfiles();
+  const { profiles, currentProfile, isMaster, activeCampaign } = useProfiles();
   const avatarInputRef = useRef(null);
+  const campaignSystem = getGameSystem(activeCampaign?.system_id);
 
   // Estado para o popup de descrição da perícia
   const [activeSkillModal, setActiveSkillModal] = useState(null);
@@ -640,7 +613,7 @@ export default function CharacterModal() {
             <i className="fa-solid fa-feather-pointed text-red-500 text-lg"></i>
             <h2 className="text-lg font-bold text-zinc-100">{formData.id ? `Editar Ficha: ${formData.name}` : "Criar Nova Ficha de Personagem"}</h2>
             <span className="text-[10px] bg-red-950 text-red-400 font-bold px-2 py-0.5 rounded border border-red-800/60 ml-2">
-              Ecos de Gaia v2.0 Definitivo
+              {campaignSystem?.name || "Sistema não reconhecido"}{campaignSystem?.version ? ` ${campaignSystem.version}` : ""}
             </span>
           </div>
           <button type="button" onClick={closeModal} className="text-zinc-400 hover:text-white p-1 text-lg rounded-lg transition">

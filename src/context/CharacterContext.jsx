@@ -16,9 +16,43 @@ const CHARACTER_ARRAY_FIELDS = [
   'passiveEffects',
   'activeEffects',
   'conditions',
+  'tormentaSkills',
+  'tormentaSkillNotes',
+  'raceBonusChoices',
+  'tormentaAttributeRolls',
+  'tormentaCustomEntries',
 ];
-const CHARACTER_OBJECT_FIELDS = ['attributes', 'baseAttributes', 'conditionDurations'];
-const CHARACTER_STRING_FIELDS = ['type', 'race', 'characterClass', 'lineage', 'god'];
+const CHARACTER_OBJECT_FIELDS = [
+  'attributes',
+  'baseAttributes',
+  'conditionDurations',
+  'tormentaSkillTraining',
+  'tormentaAttributeAssignments',
+  'tormentaAttributeIncreases',
+];
+const CHARACTER_STRING_FIELDS = [
+  'type',
+  'race',
+  'raceVariant',
+  'classPath',
+  'attributeScale',
+  'characterClass',
+  'lineage',
+  'god',
+  'systemId',
+  'origin',
+  'deity',
+  'tormentaCreationMethod',
+  'tormentaOriginBenefits',
+  'tormentaRaceAbilities',
+  'tormentaClassFeatures',
+  'tormentaDeityPower',
+  'tormentaProficiencies',
+  'tormentaPowers',
+  'tormentaSpells',
+  'tormentaEquipment',
+];
+const CHARACTER_NUMBER_FIELDS = ['tormentaExperiencePoints', 'tormentaStartingMoney'];
 
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -68,8 +102,16 @@ function isCharacterExport(value) {
     && typeof value.name === 'string'
     && value.name.trim().length > 0
     && CHARACTER_ARRAY_FIELDS.every((field) => value[field] === undefined || Array.isArray(value[field]))
+    && (value.tormentaCustomEntries === undefined || value.tormentaCustomEntries.every((entry) => (
+      isRecord(entry)
+      && typeof entry.id === 'string'
+      && typeof entry.category === 'string'
+      && typeof entry.name === 'string'
+      && typeof entry.notes === 'string'
+    )))
     && CHARACTER_OBJECT_FIELDS.every((field) => value[field] === undefined || isRecord(value[field]))
-    && CHARACTER_STRING_FIELDS.every((field) => value[field] === undefined || typeof value[field] === 'string');
+    && CHARACTER_STRING_FIELDS.every((field) => value[field] === undefined || typeof value[field] === 'string')
+    && CHARACTER_NUMBER_FIELDS.every((field) => value[field] === undefined || Number.isFinite(value[field]));
 }
 
 function downloadJson(data, fileName) {

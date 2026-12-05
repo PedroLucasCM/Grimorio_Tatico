@@ -1,6 +1,7 @@
 import React, { useRef } from 'react';
 import { useCharacters } from '../../context/CharacterContext.jsx';
 import { useCombat } from '../../context/CombatContext.jsx';
+import { getGameSystem } from '../../systems/index.js';
 
 export default function Header({
   activeTab,
@@ -15,6 +16,7 @@ export default function Header({
 }) {
   const { visibleCharacters, exportData, importData } = useCharacters();
   const { combat } = useCombat();
+  const activeSystem = getGameSystem(currentCampaign?.system_id);
   const fileInputRef = useRef(null);
 
   const handleFileChange = (e) => {
@@ -37,7 +39,7 @@ export default function Header({
             <h1 className="font-extrabold text-lg md:text-xl tracking-tight text-zinc-100 flex items-center gap-2">
               GRIMÓRIO TÁTICO
               <span className="text-xs font-semibold px-2 py-0.5 bg-red-950/80 text-red-400 border border-red-800/50 rounded-full">
-                Ecos de Gaia
+                {activeSystem?.name || 'Sistema não reconhecido'}
               </span>
             </h1>
             <p className="text-xs text-zinc-400 hidden sm:block">

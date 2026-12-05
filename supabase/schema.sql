@@ -11,6 +11,8 @@ create table public.profiles (
 create table public.campaigns (
   id uuid primary key default gen_random_uuid(),
   name text not null check (char_length(btrim(name)) between 1 and 100),
+  system_id text not null default 'ecos_gaia'
+    check (system_id in ('ecos_gaia', 'dnd_5e', 'tormenta20')),
   created_by uuid not null references public.profiles (id) on delete restrict,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -519,7 +521,7 @@ from anon, authenticated;
 grant select on public.profiles to authenticated;
 grant update (display_name) on public.profiles to authenticated;
 grant select, delete on public.campaigns to authenticated;
-grant insert (name, created_by) on public.campaigns to authenticated;
+grant insert (name, system_id, created_by) on public.campaigns to authenticated;
 grant update (name) on public.campaigns to authenticated;
 grant select, insert, update, delete on public.campaign_members to authenticated;
 grant select, delete on public.campaign_invites to authenticated;

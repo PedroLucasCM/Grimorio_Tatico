@@ -11,7 +11,8 @@ export default function CharacterCard({ character, restricted = false }) {
     deleteCharacter,
     toggleCharacterSharing,
   } = useCharacters();
-  const { profiles, isMaster } = useProfiles();
+  const { profiles, isMaster, activeCampaign } = useProfiles();
+  const isTormenta20 = activeCampaign?.system_id === 'tormenta20';
 
   let badgeStyle = 'bg-red-950 text-red-400 border-red-800';
   if (character.type === 'Jogador') badgeStyle = 'bg-blue-950 text-blue-400 border-blue-800';
@@ -21,8 +22,8 @@ export default function CharacterCard({ character, restricted = false }) {
   const hpCurrent = character.hpCurrent ?? hpMax;
   const focusMax = character.resourceMax ?? 0;
   const focusCurrent = character.resourceCurrent ?? focusMax;
-  const { defense } = getArmorAdjustedStats(character);
-  const god = ECOS_GODS.find((item) => item.id === character.god);
+  const defense = isTormenta20 ? character.defense : getArmorAdjustedStats(character).defense;
+  const god = isTormenta20 ? null : ECOS_GODS.find((item) => item.id === character.god);
   const ownerName = profiles.find((profile) => profile.id === character.ownerProfileId)?.name
     || (character.ownerProfileId ? 'Perfil removido' : 'Sem dono');
 
@@ -139,7 +140,7 @@ export default function CharacterCard({ character, restricted = false }) {
           </div>
         </div>
 
-        {/* Estatísticas Vitais Ecos de Gaia */}
+        {/* Estatísticas vitais da campanha */}
         <div
           className="grid grid-cols-3 gap-1.5 text-center text-xs cursor-default"
           onClick={(event) => event.stopPropagation()}
@@ -150,7 +151,7 @@ export default function CharacterCard({ character, restricted = false }) {
             <span className="font-black text-emerald-400 text-sm">{restricted ? '?' : `${hpCurrent}/${hpMax}`}</span>
           </div>
           <div className="bg-zinc-950 p-1.5 rounded-lg border border-zinc-800">
-            <span className="text-zinc-500 block text-[9px] font-bold uppercase">PF (Foco)</span>
+            <span className="text-zinc-500 block text-[9px] font-bold uppercase">{isTormenta20 ? 'PM' : 'PF (Foco)'}</span>
             <span className="font-black text-purple-400 text-sm">{restricted ? '?' : `${focusCurrent}/${focusMax}`}</span>
           </div>
           <div className="bg-zinc-950 p-1.5 rounded-lg border border-zinc-800">
