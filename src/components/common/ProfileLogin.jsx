@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useProfiles } from '../../context/ProfileContext.jsx';
+import ThemeToggleButton from './ThemeToggleButton.jsx';
 
 const inputClassName = 'w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-red-600 focus:outline-none';
 
@@ -49,7 +50,10 @@ export default function ProfileLogin() {
   };
 
   return (
-    <main className="min-h-screen bg-zinc-950 text-zinc-100 flex items-center justify-center px-4">
+    <main className="min-h-screen bg-zinc-950 text-zinc-100 flex items-center justify-center px-4 relative">
+      <div className="fixed top-4 right-4">
+        <ThemeToggleButton showLabel />
+      </div>
       <form
         onSubmit={handleSubmit}
         className="w-full max-w-md space-y-5 rounded-2xl border border-zinc-800 bg-zinc-900/80 p-6 shadow-2xl"

@@ -1,6 +1,7 @@
 import React, { useRef } from 'react';
 import { useCharacters } from '../../context/CharacterContext.jsx';
 import { useCombat } from '../../context/CombatContext.jsx';
+import ThemeToggleButton from './ThemeToggleButton.jsx';
 
 export default function Header({
   activeTab,
@@ -58,7 +59,7 @@ export default function Header({
           >
             <i className="fa-solid fa-users text-xs"></i>
             <span>Personagens</span>
-            <span className="text-[10px] bg-zinc-950/60 px-1.5 py-0.2 rounded-full border border-zinc-700/50">
+            <span className="text-[10px] text-zinc-400 bg-zinc-950/60 px-1.5 py-0.2 rounded-full border border-zinc-700/50">
               {visibleCharacters.length}
             </span>
           </button>
@@ -129,6 +130,7 @@ export default function Header({
           <span className="hidden sm:inline text-xs text-zinc-400">
             <i className="fa-solid fa-user me-1.5"></i>{currentProfile.name}
           </span>
+          <ThemeToggleButton />
           <button
             onClick={onExitCampaign}
             title="Voltar para seleção de mesas"

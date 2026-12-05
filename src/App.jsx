@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ThemeProvider } from './context/ThemeContext.jsx';
 import { ToastProvider } from './context/ToastContext.jsx';
 import { FeedProvider } from './context/FeedContext.jsx';
 import { DiceProvider } from './context/DiceContext.jsx';
@@ -111,18 +112,20 @@ function MainLayout() {
 
 export default function App() {
   return (
-    <ToastProvider>
-      <FeedProvider>
-        <DiceProvider>
-          <ProfileProvider>
-            <CharacterProvider>
-              <CombatProvider>
-                <MainLayout />
-              </CombatProvider>
-            </CharacterProvider>
-          </ProfileProvider>
-        </DiceProvider>
-      </FeedProvider>
-    </ToastProvider>
+    <ThemeProvider>
+      <ToastProvider>
+        <FeedProvider>
+          <DiceProvider>
+            <ProfileProvider>
+              <CharacterProvider>
+                <CombatProvider>
+                  <MainLayout />
+                </CombatProvider>
+              </CharacterProvider>
+            </ProfileProvider>
+          </DiceProvider>
+        </FeedProvider>
+      </ToastProvider>
+    </ThemeProvider>
   );
 }
