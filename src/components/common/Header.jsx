@@ -65,6 +65,18 @@ export default function Header({
           </button>
 
           <button
+            onClick={() => setActiveTab('map')}
+            className={`px-3 sm:px-4 py-1.5 text-xs sm:text-sm font-semibold rounded-md transition-all flex items-center gap-2 ${
+              activeTab === 'map'
+                ? 'bg-red-600 text-white shadow'
+                : 'text-zinc-400 hover:text-white hover:bg-zinc-800'
+            }`}
+          >
+            <i className="fa-solid fa-map text-xs"></i>
+            <span>Mapa</span>
+          </button>
+
+          <button
             onClick={() => setActiveTab('combat')}
             className={`px-3 sm:px-4 py-1.5 text-xs sm:text-sm font-semibold rounded-md transition-all flex items-center gap-2 ${
               activeTab === 'combat'

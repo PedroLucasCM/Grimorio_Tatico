@@ -35,6 +35,12 @@ create table public.campaign_invites (
   created_at timestamptz not null default now()
 );
 
+create table public.campaign_maps (
+  campaign_id uuid primary key references public.campaigns (id) on delete cascade,
+  image_path text,
+  azgaar_json_path text
+);
+
 create table public.characters (
   id text primary key,
   campaign_id uuid not null references public.campaigns (id) on delete cascade,
@@ -437,6 +443,7 @@ alter table public.profiles enable row level security;
 alter table public.campaigns enable row level security;
 alter table public.campaign_members enable row level security;
 alter table public.campaign_invites enable row level security;
+alter table public.campaign_maps enable row level security;
 alter table public.characters enable row level security;
 alter table public.shared_character_cards enable row level security;
 alter table public.combat_sessions enable row level security;
@@ -497,6 +504,15 @@ create policy "Masters update campaign invites"
 create policy "Masters delete campaign invites"
   on public.campaign_invites for delete to authenticated
   using (public.is_campaign_master(campaign_id));
+
+create policy "Campaign members read campaign maps"
+  on public.campaign_maps for select to authenticated
+  using (public.is_campaign_member(campaign_id));
+
+create policy "Masters manage campaign maps"
+  on public.campaign_maps for all to authenticated
+  using (public.is_campaign_master(campaign_id))
+  with check (public.is_campaign_master(campaign_id));
 
 create policy "Masters and owners read characters"
   on public.characters for select to authenticated
@@ -577,6 +593,7 @@ revoke all on table
   public.campaigns,
   public.campaign_members,
   public.campaign_invites,
+  public.campaign_maps,
   public.characters,
   public.shared_character_cards,
   public.combat_sessions,
@@ -590,6 +607,7 @@ grant select, delete on public.campaigns to authenticated;
 grant insert (name, created_by) on public.campaigns to authenticated;
 grant update (name) on public.campaigns to authenticated;
 grant select, insert, update, delete on public.campaign_members to authenticated;
+grant select, insert, update, delete on public.campaign_maps to authenticated;
 grant select, delete on public.campaign_invites to authenticated;
 grant insert (campaign_id, expires_at, max_uses) on public.campaign_invites to authenticated;
 grant update (expires_at, max_uses) on public.campaign_invites to authenticated;
@@ -652,6 +670,39 @@ begin
   end if;
 end;
 $$;
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('campaign-maps', 'campaign-maps', false, 10485760, array['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/svg+xml', 'application/json'])
+on conflict (id) do update
+  set public = excluded.public,
+      file_size_limit = excluded.file_size_limit,
+      allowed_mime_types = excluded.allowed_mime_types;
+
+create policy "Campaign members read campaign map files"
+  on storage.objects for select to authenticated
+  using (
+    bucket_id = 'campaign-maps'
+    and public.is_campaign_member(((storage.foldername(name))[1])::uuid)
+    and (
+      lower(name) not like '%.json'
+      or public.is_campaign_master(((storage.foldername(name))[1])::uuid)
+    )
+  );
+
+create policy "Masters upload campaign map files"
+  on storage.objects for insert to authenticated
+  with check (
+    bucket_id = 'campaign-maps'
+    and public.is_campaign_master(((storage.foldername(name))[1])::uuid)
+  );
+
+create policy "Masters delete campaign map files"
+  on storage.objects for delete to authenticated
+  using (
+    bucket_id = 'campaign-maps'
+    and public.is_campaign_master(((storage.foldername(name))[1])::uuid)
+  );
+
 revoke all on function public.join_campaign(uuid) from public, anon;
 revoke all on function public.end_player_turn(uuid, text, integer, integer, integer) from public, anon;
 
@@ -682,6 +733,12 @@ begin
       where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'combatant_private_state'
     ) then
       execute 'alter publication supabase_realtime add table public.combatant_private_state';
+    end if;
+    if not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'campaign_maps'
+    ) then
+      execute 'alter publication supabase_realtime add table public.campaign_maps';
     end if;
   end if;
 end;

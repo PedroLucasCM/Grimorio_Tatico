@@ -1,0 +1,103 @@
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isCoordinate(point, width, height) {
+  return Array.isArray(point)
+    && Number.isFinite(point[0])
+    && Number.isFinite(point[1])
+    && point[0] >= 0
+    && point[0] <= width
+    && point[1] >= 0
+    && point[1] <= height;
+}
+
+export function parseAzgaarMap(data) {
+  const info = data?.info;
+  const pack = data?.pack;
+  const width = Number(info?.width);
+  const height = Number(info?.height);
+
+  if (
+    !isRecord(data)
+    || !isRecord(pack)
+    || !Array.isArray(pack.cells)
+    || !Array.isArray(pack.burgs)
+    || !Array.isArray(pack.states)
+    || !Number.isFinite(width)
+    || !Number.isFinite(height)
+    || width <= 0
+    || height <= 0
+  ) {
+    throw new Error('O arquivo não parece ser um mapa JSON válido do Azgaar.');
+  }
+
+  const states = pack.states
+    .filter((state) => isRecord(state) && Number.isInteger(state.i) && typeof state.name === 'string')
+    .map((state) => ({
+      id: state.i,
+      name: state.name,
+      area: Number.isFinite(state.area) ? state.area : null,
+      urban: Number.isFinite(state.urban) ? state.urban : null,
+      rural: Number.isFinite(state.rural) ? state.rural : null,
+    }));
+  const stateNames = new Map(states.map((state) => [state.id, state.name]));
+
+  const settlements = pack.burgs
+    .filter((burg) => (
+      isRecord(burg)
+      && Number.isInteger(burg.i)
+      && burg.i > 0
+      && typeof burg.name === 'string'
+      && isCoordinate([burg.x, burg.y], width, height)
+    ))
+    .map((burg) => ({
+      id: burg.i,
+      name: burg.name,
+      x: burg.x,
+      y: burg.y,
+      stateId: Number.isInteger(burg.state) ? burg.state : 0,
+      stateName: stateNames.get(burg.state) || 'Sem reino',
+      population: Number.isFinite(burg.population) ? burg.population : null,
+      type: typeof burg.group === 'string' ? burg.group : burg.type || '',
+      capital: Boolean(burg.capital),
+    }));
+
+  const rivers = (Array.isArray(pack.rivers) ? pack.rivers : [])
+    .filter((river) => isRecord(river))
+    .map((river, index) => {
+      const points = (Array.isArray(river.cells) ? river.cells : [])
+        .map((cellId) => pack.cells[cellId]?.p)
+        .filter((point) => isCoordinate(point, width, height));
+      return {
+        id: Number.isInteger(river.i) ? river.i : index,
+        name: typeof river.name === 'string' && river.name ? river.name : `Rio ${index + 1}`,
+        length: Number.isFinite(river.length) ? river.length : null,
+        points,
+      };
+    });
+
+  const routes = (Array.isArray(pack.routes) ? pack.routes : [])
+    .filter((route) => isRecord(route))
+    .map((route, index) => ({
+      id: Number.isInteger(route.i) ? route.i : index,
+      group: typeof route.group === 'string' ? route.group : 'Rota',
+      points: (Array.isArray(route.points) ? route.points : [])
+        .filter((point) => isCoordinate(point, width, height)),
+    }))
+    .filter((route) => route.points.length > 1);
+
+  return {
+    info: {
+      name: typeof info.mapName === 'string' && info.mapName ? info.mapName : 'Mapa do Azgaar',
+      version: typeof info.version === 'string' ? info.version : '',
+      width,
+      height,
+      areaUnit: typeof data.settings?.areaUnit === 'string' ? data.settings.areaUnit : '',
+    },
+    states,
+    settlements,
+    rivers,
+    routes,
+  };
+}

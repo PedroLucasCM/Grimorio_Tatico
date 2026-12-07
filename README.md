@@ -12,6 +12,8 @@ Ficha digital e ferramenta de combate não oficial para o sistema de RPG Ecos de
 - Entrar em contas Supabase; o Mestre pode gerenciar membros da campanha.
 - O Mestre pode atribuir cada ficha a um perfil.
 - Cards compartilhados mostram aos jogadores o dono das fichas do tipo Jogador.
+- O Mestre pode enviar e trocar uma imagem de mapa compartilhada com os membros da campanha.
+- O Mestre pode importar dados JSON do Azgaar para pesquisar cidades, reinos, rios e rotas sobre a imagem do mapa; os jogadores veem somente a imagem.
 
 As contas, campanhas e membros usam Supabase. As fichas e o combate ainda ficam no armazenamento local deste navegador; por enquanto, não são sincronizados entre dispositivos.
 
@@ -20,7 +22,7 @@ As contas, campanhas e membros usam Supabase. As fichas e o combate ainda ficam 
 1. Copie `.env.example` para `.env.local` e preencha `VITE_SUPABASE_URL` e `VITE_SUPABASE_PUBLISHABLE_KEY` com os valores do projeto Supabase.
 2. Reinicie o Vite depois de salvar o arquivo de ambiente.
 3. Execute [supabase/schema.sql](./supabase/schema.sql) uma vez no SQL Editor do projeto.
-   Para projetos que já executaram o schema, execute as migrações em ordem: [cards compartilhados](./supabase/migrations/20261203103800_shared_character_cards.sql) e [proprietário público das fichas de jogador](./supabase/migrations/20261203145600_shared_character_card_owner.sql) no SQL Editor.
+   Para projetos que já executaram o schema, execute as migrações pendentes em ordem: [cards compartilhados](./supabase/migrations/20261203103800_shared_character_cards.sql), [proprietário público das fichas de jogador](./supabase/migrations/20261203145600_shared_character_card_owner.sql), [mapas de campanha](./supabase/migrations/20261207180000_campaign_maps.sql), [suporte a SVG nos mapas](./supabase/migrations/20261207210000_campaign_map_svg.sql), [dados de mapa Azgaar](./supabase/migrations/20261207220000_azgaar_map_data.sql) e [acesso aos dados só pelo Mestre](./supabase/migrations/20261207230000_master_only_azgaar_data.sql) no SQL Editor.
 4. Entre no Supabase CLI, vincule este repositório ao projeto e implante a função usada para criar/editar contas de jogadores:
 
    ```powershell

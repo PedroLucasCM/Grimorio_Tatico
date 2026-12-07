@@ -16,6 +16,7 @@ import CombatView from './components/combat/CombatView.jsx';
 import DiceRoller from './components/dice/DiceRoller.jsx';
 import EventFeed from './components/feed/EventFeed.jsx';
 import MasterEffectsButton from './components/common/MasterEffectsButton.jsx';
+import CampaignMap from './components/map/CampaignMap.jsx';
 
 function MainLayout() {
   const [activeTab, setActiveTab] = useState('chars');
@@ -91,6 +92,7 @@ function MainLayout() {
           </p>
         )}
         {activeTab === 'chars' && <CharacterList />}
+        {activeTab === 'map' && <CampaignMap />}
         {activeTab === 'combat' && <CombatView />}
         {activeTab === 'dice' && <DiceRoller />}
         {activeTab === 'settings' && isMaster && <ProfileSettings />}
