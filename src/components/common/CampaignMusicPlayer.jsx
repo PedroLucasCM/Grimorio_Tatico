@@ -4,6 +4,8 @@ import { useProfiles } from '../../context/ProfileContext.jsx';
 import { useToast } from '../../context/ToastContext.jsx';
 
 const MUSIC_STORAGE_KEY_PREFIX = 'grimorio_campaign_music_';
+const MUSIC_PLAYBACK_KEY_PREFIX = 'grimorio_campaign_music_playback_';
+const YOUTUBE_EMBED_ORIGIN = 'https://www.youtube-nocookie.com';
 
 function getYouTubeVideoId(value) {
   try {
@@ -46,23 +48,51 @@ function storeVideoId(campaignId, videoId) {
   }
 }
 
+function loadStoredPlaybackState(campaignId) {
+  try {
+    return window.localStorage.getItem(`${MUSIC_PLAYBACK_KEY_PREFIX}${campaignId}`) !== 'paused';
+  } catch (error) {
+    console.error('Erro ao recuperar o estado da música:', error);
+    return true;
+  }
+}
+
+function storePlaybackState(campaignId, isPlaying) {
+  try {
+    window.localStorage.setItem(
+      `${MUSIC_PLAYBACK_KEY_PREFIX}${campaignId}`,
+      isPlaying ? 'playing' : 'paused'
+    );
+  } catch (error) {
+    console.error('Erro ao salvar o estado da música:', error);
+  }
+}
+
 export default function CampaignMusicPlayer() {
   const { activeCampaign, isMaster, user } = useProfiles();
   const { showToast } = useToast();
   const [isOpen, setIsOpen] = useState(false);
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [videoId, setVideoId] = useState('');
+  const [isPlaying, setIsPlaying] = useState(true);
   const channelRef = useRef(null);
   const channelReadyRef = useRef(false);
+  const iframeRef = useRef(null);
+  const playbackStateRef = useRef(true);
 
   useEffect(() => {
     const campaignId = activeCampaign?.id;
     if (!campaignId) {
       setVideoId('');
+      playbackStateRef.current = true;
+      setIsPlaying(true);
       return undefined;
     }
 
     setVideoId(loadStoredVideoId(campaignId));
+    const storedIsPlaying = loadStoredPlaybackState(campaignId);
+    playbackStateRef.current = storedIsPlaying;
+    setIsPlaying(storedIsPlaying);
     if (!supabase) return undefined;
 
     const channel = supabase
@@ -71,6 +101,24 @@ export default function CampaignMusicPlayer() {
         if (typeof payload?.videoId === 'string' && /^[\w-]{11}$/.test(payload.videoId)) {
           setVideoId(payload.videoId);
           storeVideoId(campaignId, payload.videoId);
+          playbackStateRef.current = true;
+          setIsPlaying(true);
+          storePlaybackState(campaignId, true);
+        }
+      })
+      .on('broadcast', { event: 'playback-state' }, ({ payload }) => {
+        if (typeof payload?.isPlaying === 'boolean') {
+          playbackStateRef.current = payload.isPlaying;
+          setIsPlaying(payload.isPlaying);
+          storePlaybackState(campaignId, payload.isPlaying);
+          iframeRef.current?.contentWindow?.postMessage(
+            JSON.stringify({
+              event: 'command',
+              func: payload.isPlaying ? 'playVideo' : 'pauseVideo',
+              args: [],
+            }),
+            YOUTUBE_EMBED_ORIGIN
+          );
         }
       });
 
@@ -89,6 +137,17 @@ export default function CampaignMusicPlayer() {
     };
   }, [activeCampaign?.id]);
 
+  const sendPlayerCommand = (command) => {
+    iframeRef.current?.contentWindow?.postMessage(
+      JSON.stringify({ event: 'command', func: command, args: [] }),
+      YOUTUBE_EMBED_ORIGIN
+    );
+  };
+
+  const handlePlayerLoad = () => {
+    if (!playbackStateRef.current) sendPlayerCommand('pauseVideo');
+  };
+
   const handlePlay = async (event) => {
     event.preventDefault();
     const nextVideoId = getYouTubeVideoId(youtubeUrl);
@@ -105,6 +164,9 @@ export default function CampaignMusicPlayer() {
 
     setVideoId(nextVideoId);
     storeVideoId(activeCampaign.id, nextVideoId);
+    playbackStateRef.current = true;
+    setIsPlaying(true);
+    storePlaybackState(activeCampaign.id, true);
     try {
       const status = await channel.send({
         type: 'broadcast',
@@ -121,6 +183,35 @@ export default function CampaignMusicPlayer() {
     } catch (error) {
       console.error('Falha ao compartilhar a música com a campanha:', error);
       showToast('A música começou aqui, mas não foi possível compartilhá-la com a campanha.', 'error');
+    }
+  };
+
+  const handleTogglePlayback = async () => {
+    const channel = channelRef.current;
+    if (!channel || !channelReadyRef.current) {
+      showToast('Aguarde a conexão com a campanha para controlar a música.', 'error');
+      return;
+    }
+
+    const nextIsPlaying = !playbackStateRef.current;
+    playbackStateRef.current = nextIsPlaying;
+    setIsPlaying(nextIsPlaying);
+    storePlaybackState(activeCampaign.id, nextIsPlaying);
+    sendPlayerCommand(nextIsPlaying ? 'playVideo' : 'pauseVideo');
+
+    try {
+      const status = await channel.send({
+        type: 'broadcast',
+        event: 'playback-state',
+        payload: { isPlaying: nextIsPlaying },
+      });
+      if (status !== 'ok') {
+        console.error('Falha ao sincronizar o estado da música:', status);
+        showToast('O controle da música não foi sincronizado com os jogadores.', 'error');
+      }
+    } catch (error) {
+      console.error('Falha ao sincronizar o estado da música:', error);
+      showToast('O controle da música não foi sincronizado com os jogadores.', 'error');
     }
   };
 
@@ -171,17 +262,42 @@ export default function CampaignMusicPlayer() {
           {videoId ? (
             <>
               <iframe
+                ref={iframeRef}
                 key={videoId}
                 title="Música da campanha no YouTube"
-                src={`https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&playsinline=1&controls=1&rel=0`}
-                className="aspect-video w-full rounded-lg bg-black"
+                src={`${YOUTUBE_EMBED_ORIGIN}/embed/${videoId}?autoplay=1&playsinline=1&controls=0&disablekb=1&enablejsapi=1&origin=${encodeURIComponent(window.location.origin)}&rel=0`}
+                onLoad={handlePlayerLoad}
+                className={`aspect-video w-full rounded-lg bg-black ${isMaster ? '' : 'pointer-events-none'}`}
                 allow="autoplay; encrypted-media; picture-in-picture"
                 referrerPolicy="strict-origin-when-cross-origin"
-                allowFullScreen
               />
               <p className="mt-2 text-[10px] text-zinc-500">
-                Se o navegador bloquear o áudio ao retornar, clique em reproduzir no player.
+                {isMaster
+                  ? 'O mestre controla a reprodução para todos.'
+                  : 'O mestre controla a reprodução; use o botão abaixo se o autoplay for bloqueado.'}
               </p>
+              {isMaster ? (
+                <button
+                  type="button"
+                  onClick={handleTogglePlayback}
+                  className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-bold text-zinc-100 transition hover:border-red-600 hover:text-red-300"
+                >
+                  <i className={`fa-solid ${isPlaying ? 'fa-pause' : 'fa-play'}`}></i>
+                  {isPlaying ? 'Pausar para todos' : 'Retomar para todos'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (playbackStateRef.current) sendPlayerCommand('playVideo');
+                  }}
+                  disabled={!isPlaying}
+                  className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-bold text-zinc-100 transition hover:border-red-600 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <i className="fa-solid fa-play"></i>
+                  Ativar reprodução
+                </button>
+              )}
             </>
           ) : isOpen && !isMaster ? (
             <p className="text-center text-xs text-zinc-400">O mestre ainda não iniciou uma música.</p>
@@ -196,7 +312,7 @@ export default function CampaignMusicPlayer() {
         aria-label={isOpen ? 'Fechar painel de música' : 'Abrir painel de música'}
         className="flex h-14 w-14 items-center justify-center rounded-full border border-red-500/50 bg-gradient-to-br from-red-700 to-zinc-900 text-red-100 shadow-lg shadow-red-950/60 transition hover:scale-105 hover:border-red-400 active:scale-95"
       >
-        <i className={`fa-solid ${videoId ? 'fa-music animate-pulse' : 'fa-music'} text-xl`}></i>
+        <i className={`fa-solid ${videoId && isPlaying ? 'fa-music animate-pulse' : 'fa-music'} text-xl`}></i>
       </button>
     </div>
   );
