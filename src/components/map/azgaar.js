@@ -101,3 +101,35 @@ export function parseAzgaarMap(data) {
     routes,
   };
 }
+
+export function createPublicCities(mapData) {
+  return mapData.settlements.map((settlement) => ({
+    id: settlement.id,
+    name: settlement.name,
+    x: (settlement.x / mapData.info.width) * 100,
+    y: (settlement.y / mapData.info.height) * 100,
+    capital: settlement.capital,
+  }));
+}
+
+export function normalizePublicCities(cities) {
+  if (!Array.isArray(cities)) return [];
+
+  return cities.filter((city) => (
+    city
+    && Number.isInteger(city.id)
+    && typeof city.name === 'string'
+    && Number.isFinite(city.x)
+    && city.x >= 0
+    && city.x <= 100
+    && Number.isFinite(city.y)
+    && city.y >= 0
+    && city.y <= 100
+  )).map((city) => ({
+    id: city.id,
+    name: city.name,
+    x: city.x,
+    y: city.y,
+    capital: Boolean(city.capital),
+  }));
+}

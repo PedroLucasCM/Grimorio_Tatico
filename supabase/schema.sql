@@ -38,7 +38,9 @@ create table public.campaign_invites (
 create table public.campaign_maps (
   campaign_id uuid primary key references public.campaigns (id) on delete cascade,
   image_path text,
-  azgaar_json_path text
+  azgaar_json_path text,
+  public_cities jsonb not null default '[]'::jsonb
+    check (jsonb_typeof(public_cities) = 'array')
 );
 
 create table public.characters (

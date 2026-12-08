@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import MapViewport from './MapViewport.jsx';
 
 const tabOptions = [
   { id: 'settlements', label: 'Cidades', icon: 'fa-city' },
@@ -100,18 +101,19 @@ export default function AzgaarMapExplorer({ mapData, imageUrl }) {
           {mapData.info.version && <span className="text-xs text-zinc-500">Azgaar {mapData.info.version}</span>}
         </div>
 
-        <div className="overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950">
-          {imageUrl ? (
-            <div className="relative w-full" style={{ aspectRatio: `${mapData.info.width} / ${mapData.info.height}` }}>
-              <img src={imageUrl} alt={`Mapa de ${mapData.info.name}`} className="absolute inset-0 h-full w-full" />
-              {renderMapOverlay(mapData.info.width, mapData.info.height)}
-            </div>
-          ) : (
-            <div className="flex min-h-64 items-center justify-center p-6 text-center text-sm text-zinc-500">
-              Envie também uma imagem SVG ou PNG para ver os pontos e os caminhos sobre o mapa.
-            </div>
-          )}
-        </div>
+        {imageUrl ? (
+          <MapViewport
+            imageUrl={imageUrl}
+            alt={`Mapa de ${mapData.info.name}`}
+            aspectRatio={`${mapData.info.width} / ${mapData.info.height}`}
+          >
+            {renderMapOverlay(mapData.info.width, mapData.info.height)}
+          </MapViewport>
+        ) : (
+          <div className="flex min-h-64 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-950 p-6 text-center text-sm text-zinc-500">
+            Envie também uma imagem SVG ou PNG para ver os pontos e os caminhos sobre o mapa.
+          </div>
+        )}
 
         {selectedSettlement && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-900/70 p-3">

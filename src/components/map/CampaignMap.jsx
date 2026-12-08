@@ -2,7 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase.js';
 import { useProfiles } from '../../context/ProfileContext.jsx';
 import AzgaarMapExplorer from './AzgaarMapExplorer.jsx';
-import { parseAzgaarMap } from './azgaar.js';
+import { createPublicCities, normalizePublicCities, parseAzgaarMap } from './azgaar.js';
+import MapViewport from './MapViewport.jsx';
+import PlayerMap from './PlayerMap.jsx';
 
 const BUCKET_NAME = 'campaign-maps';
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
@@ -18,6 +20,7 @@ export default function CampaignMap() {
   const { activeCampaign, isMaster } = useProfiles();
   const [imagePath, setImagePath] = useState(null);
   const [azgaarJsonPath, setAzgaarJsonPath] = useState(null);
+  const [publicCities, setPublicCities] = useState([]);
   const [imageUrl, setImageUrl] = useState('');
   const [azgaarMap, setAzgaarMap] = useState(null);
   const [loadingAzgaarMap, setLoadingAzgaarMap] = useState(false);
@@ -31,7 +34,7 @@ export default function CampaignMap() {
     const loadMap = async () => {
       const { data, error: loadError } = await supabase
         .from('campaign_maps')
-        .select('image_path, azgaar_json_path')
+        .select('image_path, azgaar_json_path, public_cities')
         .eq('campaign_id', activeCampaign.id)
         .maybeSingle();
 
@@ -41,6 +44,7 @@ export default function CampaignMap() {
       } else {
         setImagePath(data?.image_path || null);
         setAzgaarJsonPath(data?.azgaar_json_path || null);
+        setPublicCities(normalizePublicCities(data?.public_cities));
       }
       setLoading(false);
     };
@@ -199,6 +203,7 @@ export default function CampaignMap() {
             campaign_id: activeCampaign.id,
             image_path: newPath,
             azgaar_json_path: azgaarJsonPath,
+            public_cities: publicCities,
           },
           { onConflict: 'campaign_id' }
         );
@@ -244,7 +249,8 @@ export default function CampaignMap() {
     let newPath = null;
     try {
       const fileContents = await file.text();
-      parseAzgaarMap(JSON.parse(fileContents));
+      const parsedMap = parseAzgaarMap(JSON.parse(fileContents));
+      const nextPublicCities = createPublicCities(parsedMap);
 
       const uniqueId = typeof crypto !== 'undefined' && crypto.randomUUID
         ? crypto.randomUUID()
@@ -265,6 +271,7 @@ export default function CampaignMap() {
             campaign_id: activeCampaign.id,
             image_path: imagePath,
             azgaar_json_path: newPath,
+            public_cities: nextPublicCities,
           },
           { onConflict: 'campaign_id' }
         );
@@ -276,6 +283,7 @@ export default function CampaignMap() {
       }
 
       setAzgaarJsonPath(newPath);
+      setPublicCities(nextPublicCities);
       if (azgaarJsonPath) {
         const { error: removeError } = await supabase.storage.from(BUCKET_NAME).remove([azgaarJsonPath]);
         if (removeError) {
@@ -343,9 +351,15 @@ export default function CampaignMap() {
       ) : isMaster && azgaarMap ? (
         <AzgaarMapExplorer mapData={azgaarMap} imageUrl={imageUrl} />
       ) : imageUrl ? (
-        <div className="flex min-h-80 items-center justify-center overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950 p-3">
-          <img src={imageUrl} alt={`Mapa da campanha ${activeCampaign.name}`} className="max-h-[75vh] max-w-full object-contain" />
-        </div>
+        publicCities.length > 0 ? (
+          <PlayerMap
+            imageUrl={imageUrl}
+            alt={`Mapa da campanha ${activeCampaign.name}`}
+            cities={publicCities}
+          />
+        ) : (
+          <MapViewport imageUrl={imageUrl} alt={`Mapa da campanha ${activeCampaign.name}`} />
+        )
       ) : (
         <div className="flex min-h-80 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-950 p-3">
           <p className="text-center text-sm text-zinc-500">
