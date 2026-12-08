@@ -18,6 +18,7 @@ import EventFeed from './components/feed/EventFeed.jsx';
 import MasterEffectsButton from './components/common/MasterEffectsButton.jsx';
 import CampaignMusicPlayer from './components/common/CampaignMusicPlayer.jsx';
 import CampaignMap from './components/map/CampaignMap.jsx';
+import DocumentsView from './components/documents/DocumentsView.jsx';
 
 function MainLayout() {
   const [activeTab, setActiveTab] = useState('chars');
@@ -96,6 +97,7 @@ function MainLayout() {
         {activeTab === 'map' && <CampaignMap />}
         {activeTab === 'combat' && <CombatView />}
         {activeTab === 'dice' && <DiceRoller />}
+        {activeTab === 'documents' && <DocumentsView />}
         {activeTab === 'settings' && isMaster && <ProfileSettings />}
       </main>
 

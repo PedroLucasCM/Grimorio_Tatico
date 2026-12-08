@@ -103,6 +103,18 @@ export default function Header({
             <span>Dados</span>
           </button>
 
+          <button
+            onClick={() => setActiveTab('documents')}
+            className={`px-3 sm:px-4 py-1.5 text-xs sm:text-sm font-semibold rounded-md transition-all flex items-center gap-2 ${
+              activeTab === 'documents'
+                ? 'bg-red-600 text-white shadow'
+                : 'text-zinc-400 hover:text-white hover:bg-zinc-800'
+            }`}
+          >
+            <i className="fa-solid fa-file-lines text-xs"></i>
+            <span>Documentos</span>
+          </button>
+
           {isMaster && (
             <button
               onClick={() => setActiveTab('settings')}

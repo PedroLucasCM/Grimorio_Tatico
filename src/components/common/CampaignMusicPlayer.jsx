@@ -5,7 +5,9 @@ import { useToast } from '../../context/ToastContext.jsx';
 
 const MUSIC_STORAGE_KEY_PREFIX = 'grimorio_campaign_music_';
 const MUSIC_PLAYBACK_KEY_PREFIX = 'grimorio_campaign_music_playback_';
+const MUSIC_WIDGET_POSITION_KEY = 'grimorio_music_widget_position';
 const YOUTUBE_EMBED_ORIGIN = 'https://www.youtube-nocookie.com';
+const MUSIC_WIDGET_SIZE = 56;
 
 function getYouTubeVideoId(value) {
   try {
@@ -68,6 +70,38 @@ function storePlaybackState(campaignId, isPlaying) {
   }
 }
 
+function clampWidgetPosition(position) {
+  const margin = 8;
+  return {
+    x: Math.min(Math.max(position.x, margin), Math.max(margin, window.innerWidth - MUSIC_WIDGET_SIZE - margin)),
+    y: Math.min(Math.max(position.y, margin), Math.max(margin, window.innerHeight - MUSIC_WIDGET_SIZE - margin)),
+  };
+}
+
+function loadWidgetPosition() {
+  try {
+    const storedPosition = window.localStorage.getItem(MUSIC_WIDGET_POSITION_KEY);
+    if (storedPosition) {
+      const position = JSON.parse(storedPosition);
+      if (Number.isFinite(position.x) && Number.isFinite(position.y)) {
+        return clampWidgetPosition(position);
+      }
+    }
+  } catch (error) {
+    console.error('Erro ao recuperar a posição do player de música:', error);
+  }
+
+  return clampWidgetPosition({ x: window.innerWidth - 72, y: 96 });
+}
+
+function storeWidgetPosition(position) {
+  try {
+    window.localStorage.setItem(MUSIC_WIDGET_POSITION_KEY, JSON.stringify(position));
+  } catch (error) {
+    console.error('Erro ao salvar a posição do player de música:', error);
+  }
+}
+
 export default function CampaignMusicPlayer() {
   const { activeCampaign, isMaster, user } = useProfiles();
   const { showToast } = useToast();
@@ -75,10 +109,26 @@ export default function CampaignMusicPlayer() {
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [videoId, setVideoId] = useState('');
   const [isPlaying, setIsPlaying] = useState(true);
+  const [position, setPosition] = useState(loadWidgetPosition);
   const channelRef = useRef(null);
   const channelReadyRef = useRef(false);
   const iframeRef = useRef(null);
   const playbackStateRef = useRef(true);
+  const positionRef = useRef(position);
+  const dragRef = useRef(null);
+  const suppressClickRef = useRef(false);
+
+  useEffect(() => {
+    const handleResize = () => {
+      const nextPosition = clampWidgetPosition(positionRef.current);
+      positionRef.current = nextPosition;
+      setPosition(nextPosition);
+      storeWidgetPosition(nextPosition);
+    };
+
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
 
   useEffect(() => {
     const campaignId = activeCampaign?.id;
@@ -215,28 +265,100 @@ export default function CampaignMusicPlayer() {
     }
   };
 
+  const handleWidgetPointerDown = (event) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    suppressClickRef.current = false;
+    dragRef.current = {
+      pointerId: event.pointerId,
+      offsetX: event.clientX - positionRef.current.x,
+      offsetY: event.clientY - positionRef.current.y,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: false,
+      position: positionRef.current,
+    };
+  };
+
+  const handleWidgetPointerMove = (event) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+
+    if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 6) return;
+
+    drag.moved = true;
+    suppressClickRef.current = true;
+    const nextPosition = clampWidgetPosition({
+      x: event.clientX - drag.offsetX,
+      y: event.clientY - drag.offsetY,
+    });
+    drag.position = nextPosition;
+    positionRef.current = nextPosition;
+    setPosition(nextPosition);
+  };
+
+  const handleWidgetPointerUp = (event) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (drag.moved) storeWidgetPosition(drag.position);
+    dragRef.current = null;
+  };
+
   if (!user || !activeCampaign?.id) return null;
+  const panelWidth = Math.min(isOpen ? 320 : 224, window.innerWidth * 0.9);
+  const panelHeight = isOpen ? 470 : 160;
+  const panelAlignRight = position.x + panelWidth > window.innerWidth - 8;
+  const panelAbove = position.y + MUSIC_WIDGET_SIZE + 12 + panelHeight > window.innerHeight - 8;
 
   return (
-    <div className="fixed bottom-4 left-24 z-40">
+    <div className="fixed z-40" style={{ left: position.x, top: position.y }}>
+      <button
+        type="button"
+        onPointerDown={handleWidgetPointerDown}
+        onPointerMove={handleWidgetPointerMove}
+        onPointerUp={handleWidgetPointerUp}
+        onPointerCancel={handleWidgetPointerUp}
+        onClick={() => {
+          if (suppressClickRef.current) {
+            suppressClickRef.current = false;
+            return;
+          }
+          setIsOpen((open) => !open);
+        }}
+        title={isOpen ? 'Minimizar player de música' : 'Expandir player de música'}
+        aria-label="Arrastar ou abrir o player de música"
+        className="flex h-14 w-14 touch-none cursor-grab items-center justify-center rounded-full border border-red-500/50 bg-gradient-to-br from-red-700 to-zinc-900 text-red-100 shadow-lg shadow-red-950/60 transition hover:scale-105 hover:border-red-400 active:scale-95 active:cursor-grabbing"
+      >
+        <i className={`fa-solid ${videoId && isPlaying ? 'fa-music animate-pulse' : 'fa-music'} text-xl`}></i>
+      </button>
+
       {(isOpen || videoId) && (
-        <section className="mb-3 w-80 max-w-[90vw] rounded-2xl border border-zinc-800 bg-zinc-950/95 p-4 shadow-2xl backdrop-blur">
-          <div className="mb-3 flex items-center justify-between">
-            <div>
-              <h2 className="text-sm font-bold text-zinc-100">Música da campanha</h2>
-              <p className="text-[11px] text-zinc-400">
-                {videoId ? 'Reprodução compartilhada' : 'O mestre pode iniciar uma música do YouTube'}
-              </p>
+        <section
+          className={`absolute max-w-[90vw] rounded-2xl border border-zinc-800 bg-zinc-950/95 shadow-2xl backdrop-blur ${
+            panelAbove ? 'bottom-full mb-3' : 'top-full mt-3'
+          } ${panelAlignRight ? 'right-0' : 'left-0'} ${
+            isOpen ? 'w-80 p-4' : 'w-56 p-1.5'
+          }`}
+        >
+          {isOpen && (
+            <div className="mb-3 flex items-center justify-between">
+              <div>
+                <h2 className="text-sm font-bold text-zinc-100">Música da campanha</h2>
+                <p className="text-[11px] text-zinc-400">
+                  {videoId ? 'Reprodução compartilhada' : 'O mestre pode iniciar uma música do YouTube'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsOpen(false)}
+                className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                aria-label="Minimizar painel de música"
+              >
+                <i className="fa-solid fa-chevron-down text-xs"></i>
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setIsOpen((open) => !open)}
-              className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
-              aria-label={isOpen ? 'Minimizar painel de música' : 'Abrir painel de música'}
-            >
-              <i className={`fa-solid ${isOpen ? 'fa-chevron-down' : 'fa-chevron-up'} text-xs`}></i>
-            </button>
-          </div>
+          )}
 
           {isOpen && isMaster && (
             <form onSubmit={handlePlay} className="mb-3 space-y-2">
@@ -260,7 +382,7 @@ export default function CampaignMusicPlayer() {
           )}
 
           {videoId ? (
-            <>
+            <div key="campaign-music-player">
               <iframe
                 ref={iframeRef}
                 key={videoId}
@@ -271,49 +393,43 @@ export default function CampaignMusicPlayer() {
                 allow="autoplay; encrypted-media; picture-in-picture"
                 referrerPolicy="strict-origin-when-cross-origin"
               />
-              <p className="mt-2 text-[10px] text-zinc-500">
-                {isMaster
-                  ? 'O mestre controla a reprodução para todos.'
-                  : 'O mestre controla a reprodução; use o botão abaixo se o autoplay for bloqueado.'}
-              </p>
-              {isMaster ? (
-                <button
-                  type="button"
-                  onClick={handleTogglePlayback}
-                  className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-bold text-zinc-100 transition hover:border-red-600 hover:text-red-300"
-                >
-                  <i className={`fa-solid ${isPlaying ? 'fa-pause' : 'fa-play'}`}></i>
-                  {isPlaying ? 'Pausar para todos' : 'Retomar para todos'}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (playbackStateRef.current) sendPlayerCommand('playVideo');
-                  }}
-                  disabled={!isPlaying}
-                  className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-bold text-zinc-100 transition hover:border-red-600 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <i className="fa-solid fa-play"></i>
-                  Ativar reprodução
-                </button>
+              {isOpen && (
+                <>
+                  <p className="mt-2 text-[10px] text-zinc-500">
+                    {isMaster
+                      ? 'O mestre controla a reprodução para todos.'
+                      : 'O mestre controla a reprodução; use o botão abaixo se o autoplay for bloqueado.'}
+                  </p>
+                  {isMaster ? (
+                    <button
+                      type="button"
+                      onClick={handleTogglePlayback}
+                      className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-bold text-zinc-100 transition hover:border-red-600 hover:text-red-300"
+                    >
+                      <i className={`fa-solid ${isPlaying ? 'fa-pause' : 'fa-play'}`}></i>
+                      {isPlaying ? 'Pausar para todos' : 'Retomar para todos'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (playbackStateRef.current) sendPlayerCommand('playVideo');
+                      }}
+                      disabled={!isPlaying}
+                      className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-bold text-zinc-100 transition hover:border-red-600 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <i className="fa-solid fa-play"></i>
+                      Ativar reprodução
+                    </button>
+                  )}
+                </>
               )}
-            </>
+            </div>
           ) : isOpen && !isMaster ? (
             <p className="text-center text-xs text-zinc-400">O mestre ainda não iniciou uma música.</p>
           ) : null}
         </section>
       )}
-
-      <button
-        type="button"
-        onClick={() => setIsOpen((open) => !open)}
-        title="Música da campanha"
-        aria-label={isOpen ? 'Fechar painel de música' : 'Abrir painel de música'}
-        className="flex h-14 w-14 items-center justify-center rounded-full border border-red-500/50 bg-gradient-to-br from-red-700 to-zinc-900 text-red-100 shadow-lg shadow-red-950/60 transition hover:scale-105 hover:border-red-400 active:scale-95"
-      >
-        <i className={`fa-solid ${videoId && isPlaying ? 'fa-music animate-pulse' : 'fa-music'} text-xl`}></i>
-      </button>
     </div>
   );
 }
