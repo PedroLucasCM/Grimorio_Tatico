@@ -16,6 +16,7 @@ import CombatView from './components/combat/CombatView.jsx';
 import DiceRoller from './components/dice/DiceRoller.jsx';
 import EventFeed from './components/feed/EventFeed.jsx';
 import MasterEffectsButton from './components/common/MasterEffectsButton.jsx';
+import CampaignMusicPlayer from './components/common/CampaignMusicPlayer.jsx';
 import CampaignMap from './components/map/CampaignMap.jsx';
 
 function MainLayout() {
@@ -85,7 +86,7 @@ function MainLayout() {
       />
 
       {/* Main Content Area */}
-      <main className="max-w-7xl mx-auto px-4 py-6 space-y-6 flex-1 w-full">
+      <main className={`${activeTab === 'map' ? 'w-full px-0 py-4' : 'max-w-7xl mx-auto w-full px-4 py-6'} space-y-6 flex-1`}>
         {error && (
           <p role="alert" className="rounded-lg border border-red-900 bg-red-950/50 p-3 text-sm text-red-300">
             {error}
@@ -121,7 +122,10 @@ export default function App() {
             <ProfileProvider>
               <CharacterProvider>
                 <CombatProvider>
-                  <MainLayout />
+                  <>
+                    <MainLayout />
+                    <CampaignMusicPlayer />
+                  </>
                 </CombatProvider>
               </CharacterProvider>
             </ProfileProvider>

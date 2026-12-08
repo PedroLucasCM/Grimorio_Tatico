@@ -54,6 +54,7 @@ export function parseAzgaarMap(data) {
     .map((burg) => ({
       id: burg.i,
       name: burg.name,
+      cell: Number.isInteger(burg.cell) ? burg.cell : null,
       x: burg.x,
       y: burg.y,
       stateId: Number.isInteger(burg.state) ? burg.state : 0,
@@ -106,6 +107,7 @@ export function createPublicCities(mapData) {
   return mapData.settlements.map((settlement) => ({
     id: settlement.id,
     name: settlement.name,
+    cell: settlement.cell,
     x: (settlement.x / mapData.info.width) * 100,
     y: (settlement.y / mapData.info.height) * 100,
     capital: settlement.capital,
@@ -128,8 +130,100 @@ export function normalizePublicCities(cities) {
   )).map((city) => ({
     id: city.id,
     name: city.name,
+    cell: Number.isInteger(city.cell) ? city.cell : null,
     x: city.x,
     y: city.y,
     capital: Boolean(city.capital),
   }));
+}
+
+export function createPublicMapLayers(mapData) {
+  return {
+    width: mapData.info.width,
+    height: mapData.info.height,
+    cities: mapData.settlements.map((settlement) => ({
+      id: settlement.id,
+      name: settlement.name,
+      cell: settlement.cell,
+      x: settlement.x,
+      y: settlement.y,
+      capital: settlement.capital,
+    })),
+    rivers: mapData.rivers
+      .filter((river) => river.points.length > 1)
+      .map((river) => ({
+        id: river.id,
+        name: river.name,
+        length: river.length,
+        points: river.points,
+      })),
+    routes: mapData.routes.map((route) => ({
+      id: route.id,
+      group: route.group,
+      points: route.points,
+    })),
+  };
+}
+
+function normalizePublicPaths(paths, width, height) {
+  if (!Array.isArray(paths)) return [];
+
+  return paths.filter((path) => (
+    path
+    && Number.isInteger(path.id)
+    && Array.isArray(path.points)
+    && path.points.length > 1
+  )).map((path) => ({
+    id: path.id,
+    name: typeof path.name === 'string' ? path.name : '',
+    length: Number.isFinite(path.length) ? path.length : null,
+    group: typeof path.group === 'string' ? path.group : '',
+    points: path.points.filter((point) => (
+      Array.isArray(point)
+      && Number.isFinite(point[0])
+      && point[0] >= 0
+      && point[0] <= width
+      && Number.isFinite(point[1])
+      && point[1] >= 0
+      && point[1] <= height
+    )),
+  })).filter((path) => path.points.length > 1);
+}
+
+export function normalizePublicMapLayers(layers, legacyCities = []) {
+  const hasOriginalDimensions = Number.isFinite(layers?.width)
+    && layers.width > 0
+    && Number.isFinite(layers?.height)
+    && layers.height > 0;
+  const width = hasOriginalDimensions ? layers.width : 100;
+  const height = hasOriginalDimensions ? layers.height : 100;
+  const cities = Array.isArray(layers?.cities) && layers.cities.length > 0
+    ? layers.cities
+    : legacyCities;
+
+  return {
+    width,
+    height,
+    hasOriginalDimensions,
+    cities: cities.filter((city) => (
+      city
+      && Number.isInteger(city.id)
+      && typeof city.name === 'string'
+      && Number.isFinite(city.x)
+      && city.x >= 0
+      && city.x <= width
+      && Number.isFinite(city.y)
+      && city.y >= 0
+      && city.y <= height
+    )).map((city) => ({
+      id: city.id,
+      name: city.name,
+      cell: Number.isInteger(city.cell) ? city.cell : null,
+      x: city.x,
+      y: city.y,
+      capital: Boolean(city.capital),
+    })),
+    rivers: normalizePublicPaths(layers?.rivers, width, height),
+    routes: normalizePublicPaths(layers?.routes, width, height),
+  };
 }

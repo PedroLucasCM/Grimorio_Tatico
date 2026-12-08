@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase.js';
 import { useProfiles } from '../../context/ProfileContext.jsx';
 import AzgaarMapExplorer from './AzgaarMapExplorer.jsx';
-import { createPublicCities, normalizePublicCities, parseAzgaarMap } from './azgaar.js';
+import { createPublicMapLayers, normalizePublicMapLayers, parseAzgaarMap } from './azgaar.js';
 import MapViewport from './MapViewport.jsx';
 import PlayerMap from './PlayerMap.jsx';
 
@@ -20,7 +20,7 @@ export default function CampaignMap() {
   const { activeCampaign, isMaster } = useProfiles();
   const [imagePath, setImagePath] = useState(null);
   const [azgaarJsonPath, setAzgaarJsonPath] = useState(null);
-  const [publicCities, setPublicCities] = useState([]);
+  const [publicMapLayers, setPublicMapLayers] = useState({ cities: [], rivers: [], routes: [] });
   const [imageUrl, setImageUrl] = useState('');
   const [azgaarMap, setAzgaarMap] = useState(null);
   const [loadingAzgaarMap, setLoadingAzgaarMap] = useState(false);
@@ -34,7 +34,7 @@ export default function CampaignMap() {
     const loadMap = async () => {
       const { data, error: loadError } = await supabase
         .from('campaign_maps')
-        .select('image_path, azgaar_json_path, public_cities')
+        .select('image_path, azgaar_json_path, public_cities, public_map_layers')
         .eq('campaign_id', activeCampaign.id)
         .maybeSingle();
 
@@ -44,7 +44,7 @@ export default function CampaignMap() {
       } else {
         setImagePath(data?.image_path || null);
         setAzgaarJsonPath(data?.azgaar_json_path || null);
-        setPublicCities(normalizePublicCities(data?.public_cities));
+        setPublicMapLayers(normalizePublicMapLayers(data?.public_map_layers, data?.public_cities));
       }
       setLoading(false);
     };
@@ -142,7 +142,45 @@ export default function CampaignMap() {
         if (!active) return;
         if (downloadError) throw downloadError;
         const parsed = parseAzgaarMap(JSON.parse(await data.text()));
-        if (active) setAzgaarMap(parsed);
+        const nextPublicMapLayers = createPublicMapLayers(parsed);
+        const nextPlayerMapLayers = normalizePublicMapLayers(nextPublicMapLayers);
+        if (!active) return;
+        setAzgaarMap(parsed);
+        setPublicMapLayers(nextPlayerMapLayers);
+
+        const { data: currentMap, error: currentMapError } = await supabase
+          .from('campaign_maps')
+          .select('public_cities, public_map_layers')
+          .eq('campaign_id', activeCampaign.id)
+          .maybeSingle();
+        if (currentMapError) {
+          console.error('Não foi possível verificar as camadas compartilhadas do mapa:', currentMapError);
+          setError(`O mapa está visível para você, mas não foi possível preparar as camadas para os jogadores: ${currentMapError.message}`);
+          return;
+        }
+
+        const currentPublicMapLayers = normalizePublicMapLayers(
+          currentMap?.public_map_layers,
+          currentMap?.public_cities
+        );
+        if (JSON.stringify(currentPublicMapLayers) === JSON.stringify(nextPlayerMapLayers)) {
+          return;
+        }
+
+        const { error: publishError } = await supabase
+          .from('campaign_maps')
+          .update({
+            public_cities: nextPublicMapLayers.cities,
+            public_map_layers: nextPublicMapLayers,
+          })
+          .eq('campaign_id', activeCampaign.id);
+        if (!active) return;
+        if (publishError) {
+          console.error('Não foi possível publicar as camadas do mapa para os jogadores:', publishError);
+          setError(`O mapa está visível para você, mas não foi possível compartilhar as cidades, rios e rotas com os jogadores: ${publishError.message}`);
+          return;
+        }
+        setError('');
       })
       .catch((mapError) => {
         if (!active) return;
@@ -159,7 +197,7 @@ export default function CampaignMap() {
     return () => {
       active = false;
     };
-  }, [azgaarJsonPath, isMaster]);
+  }, [activeCampaign.id, azgaarJsonPath, isMaster]);
 
   useEffect(() => () => {
     if (imageUrl) URL.revokeObjectURL(imageUrl);
@@ -203,7 +241,8 @@ export default function CampaignMap() {
             campaign_id: activeCampaign.id,
             image_path: newPath,
             azgaar_json_path: azgaarJsonPath,
-            public_cities: publicCities,
+            public_cities: publicMapLayers.cities,
+            public_map_layers: publicMapLayers,
           },
           { onConflict: 'campaign_id' }
         );
@@ -250,7 +289,7 @@ export default function CampaignMap() {
     try {
       const fileContents = await file.text();
       const parsedMap = parseAzgaarMap(JSON.parse(fileContents));
-      const nextPublicCities = createPublicCities(parsedMap);
+      const nextPublicMapLayers = createPublicMapLayers(parsedMap);
 
       const uniqueId = typeof crypto !== 'undefined' && crypto.randomUUID
         ? crypto.randomUUID()
@@ -271,7 +310,8 @@ export default function CampaignMap() {
             campaign_id: activeCampaign.id,
             image_path: imagePath,
             azgaar_json_path: newPath,
-            public_cities: nextPublicCities,
+            public_cities: nextPublicMapLayers.cities,
+            public_map_layers: nextPublicMapLayers,
           },
           { onConflict: 'campaign_id' }
         );
@@ -283,7 +323,7 @@ export default function CampaignMap() {
       }
 
       setAzgaarJsonPath(newPath);
-      setPublicCities(nextPublicCities);
+      setPublicMapLayers(nextPublicMapLayers);
       if (azgaarJsonPath) {
         const { error: removeError } = await supabase.storage.from(BUCKET_NAME).remove([azgaarJsonPath]);
         if (removeError) {
@@ -306,7 +346,7 @@ export default function CampaignMap() {
   };
 
   return (
-    <section className="space-y-4">
+    <section className="w-full space-y-4 px-3 sm:px-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-zinc-100">Mapa da campanha</h2>
@@ -351,11 +391,11 @@ export default function CampaignMap() {
       ) : isMaster && azgaarMap ? (
         <AzgaarMapExplorer mapData={azgaarMap} imageUrl={imageUrl} />
       ) : imageUrl ? (
-        publicCities.length > 0 ? (
+        publicMapLayers.cities.length > 0 ? (
           <PlayerMap
             imageUrl={imageUrl}
             alt={`Mapa da campanha ${activeCampaign.name}`}
-            cities={publicCities}
+            mapLayers={publicMapLayers}
           />
         ) : (
           <MapViewport imageUrl={imageUrl} alt={`Mapa da campanha ${activeCampaign.name}`} />

@@ -47,6 +47,7 @@ export function ProfileProvider({ children }) {
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
   const [membersLoading, setMembersLoading] = useState(false);
   const [workspaceError, setWorkspaceError] = useState('');
+  const userId = user?.id;
 
   useEffect(() => {
     if (!supabase) {
@@ -132,7 +133,7 @@ export function ProfileProvider({ children }) {
   useEffect(() => {
     let active = true;
 
-    if (!user) {
+    if (!userId) {
       setAccountProfile(null);
       setCampaigns([]);
       setActiveCampaignId(null);
@@ -144,7 +145,7 @@ export function ProfileProvider({ children }) {
     }
 
     setWorkspaceLoading(true);
-    reloadWorkspace(user.id).then((result) => {
+    reloadWorkspace(userId).then((result) => {
       if (!active) return;
       if (!result.ok) setWorkspaceError(result.error);
       setWorkspaceLoading(false);
@@ -158,7 +159,7 @@ export function ProfileProvider({ children }) {
     return () => {
       active = false;
     };
-  }, [reloadWorkspace, user]);
+  }, [reloadWorkspace, userId]);
 
   const refreshMembers = useCallback(async (campaignId = activeCampaignId) => {
     if (!supabase || !campaignId) {

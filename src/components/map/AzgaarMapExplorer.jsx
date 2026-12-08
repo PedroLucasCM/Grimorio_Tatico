@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import MapViewport from './MapViewport.jsx';
+import { findShortestRoute } from './routeFinder.js';
 
 const tabOptions = [
   { id: 'settlements', label: 'Cidades', icon: 'fa-city' },
@@ -24,6 +25,7 @@ export default function AzgaarMapExplorer({ mapData, imageUrl }) {
   const [search, setSearch] = useState('');
   const [selectedStateId, setSelectedStateId] = useState(null);
   const [selectedSettlementId, setSelectedSettlementId] = useState(null);
+  const [routeSelection, setRouteSelection] = useState(null);
   const [showRivers, setShowRivers] = useState(true);
   const [showRoutes, setShowRoutes] = useState(false);
 
@@ -51,6 +53,35 @@ export default function AzgaarMapExplorer({ mapData, imageUrl }) {
     return counts;
   }, [mapData.settlements]);
 
+  const handleSettlementClick = (event, place) => {
+    if (!event.ctrlKey || event.button !== 0) {
+      setSelectedSettlementId(place.id);
+      return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+    if (!routeSelection?.startCity || routeSelection.endCity) {
+      setRouteSelection({ startCity: place, endCity: null, route: null });
+      setSelectedSettlementId(place.id);
+      return;
+    }
+
+    if (routeSelection.startCity.id === place.id) {
+      setRouteSelection({ startCity: place, endCity: null, route: null });
+      return;
+    }
+
+    setRouteSelection({
+      startCity: routeSelection.startCity,
+      endCity: place,
+      route: findShortestRoute(routeSelection.startCity, place, mapData.routes),
+    });
+    setSelectedSettlementId(place.id);
+  };
+
+  const resetRouteSelection = () => setRouteSelection(null);
+
   const pathFromPoints = (points) => points
     .map((point, index) => `${index === 0 ? 'M' : 'L'}${point[0]},${point[1]}`)
     .join(' ');
@@ -68,28 +99,54 @@ export default function AzgaarMapExplorer({ mapData, imageUrl }) {
       {showRivers && mapData.rivers.map((river) => (
         <path key={`river-${river.id}`} d={pathFromPoints(river.points)} fill="none" stroke="#38bdf8" strokeWidth="3" opacity="0.8" />
       ))}
+      {routeSelection?.route && (
+        <path
+          d={pathFromPoints(routeSelection.route.points)}
+          fill="none"
+          stroke="#facc15"
+          strokeWidth="12"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          opacity="0.95"
+          pointerEvents="none"
+        />
+      )}
       {mapData.settlements.map((place) => (
-        <circle
+        <g
           key={`settlement-${place.id}`}
-          cx={place.x}
-          cy={place.y}
-          r={selectedSettlementId === place.id ? 12 : 7}
-          fill={selectedSettlementId === place.id ? '#fbbf24' : place.capital ? '#ef4444' : '#f8fafc'}
-          stroke="#18181b"
-          strokeWidth="3"
           className="cursor-pointer"
-          onClick={() => setSelectedSettlementId(place.id)}
+          onClick={(event) => handleSettlementClick(event, place)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              handleSettlementClick(event, place);
+            }
+          }}
+          onContextMenu={(event) => {
+            if (event.ctrlKey) event.preventDefault();
+          }}
           role="button"
+          tabIndex={0}
           aria-label={`${place.name}, ${place.stateName}`}
         >
+          <circle cx={place.x} cy={place.y} r="20" fill="transparent" />
+          <circle
+            cx={place.x}
+            cy={place.y}
+            r={selectedSettlementId === place.id ? 12 : 7}
+            fill={selectedSettlementId === place.id ? '#fbbf24' : place.capital ? '#ef4444' : '#f8fafc'}
+            stroke="#18181b"
+            strokeWidth="3"
+            pointerEvents="none"
+          />
           <title>{place.name} — {place.stateName}</title>
-        </circle>
+        </g>
       ))}
     </svg>
   );
 
   return (
-    <div className="grid gap-4 xl:grid-cols-[minmax(0,1.7fr)_minmax(18rem,1fr)]">
+    <div className="flex flex-col gap-5">
       <section className="space-y-3">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
@@ -128,6 +185,23 @@ export default function AzgaarMapExplorer({ mapData, imageUrl }) {
             </button>
           </div>
         )}
+
+        {routeSelection && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-700/50 bg-amber-950/30 p-3 text-sm">
+            <p className="text-amber-100">
+              {!routeSelection.endCity
+                ? `Origem: ${routeSelection.startCity.name}. Ctrl + clique em outra cidade para traçar a rota.`
+                : routeSelection.route
+                  ? `Menor rota: ${routeSelection.startCity.name} → ${routeSelection.endCity.name}`
+                  : `Não foi encontrada uma rota entre ${routeSelection.startCity.name} e ${routeSelection.endCity.name}.`}
+            </p>
+            <button type="button" onClick={resetRouteSelection} className="text-xs font-semibold text-amber-200 hover:text-white">
+              Limpar rota
+            </button>
+          </div>
+        )}
+
+        <p className="text-xs text-zinc-500">Ctrl + clique esquerdo em duas cidades para destacar a menor rota pela rede de rotas do Azgaar.</p>
 
         {imageUrl && (
           <div className="flex flex-wrap gap-4 text-xs text-zinc-300">
