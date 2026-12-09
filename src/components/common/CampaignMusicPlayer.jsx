@@ -5,6 +5,8 @@ import { useToast } from '../../context/ToastContext.jsx';
 
 const MUSIC_STORAGE_KEY_PREFIX = 'grimorio_campaign_music_';
 const MUSIC_PLAYBACK_KEY_PREFIX = 'grimorio_campaign_music_playback_';
+const MUSIC_REPEAT_KEY_PREFIX = 'grimorio_campaign_music_repeat_';
+const MUSIC_VOLUME_KEY_PREFIX = 'grimorio_campaign_music_volume_';
 const MUSIC_WIDGET_POSITION_KEY = 'grimorio_music_widget_position';
 const YOUTUBE_EMBED_ORIGIN = 'https://www.youtube-nocookie.com';
 const MUSIC_WIDGET_SIZE = 56;
@@ -70,6 +72,44 @@ function storePlaybackState(campaignId, isPlaying) {
   }
 }
 
+function loadStoredRepeatState(campaignId) {
+  try {
+    return window.localStorage.getItem(`${MUSIC_REPEAT_KEY_PREFIX}${campaignId}`) === 'on';
+  } catch (error) {
+    console.error('Erro ao recuperar a repetição da música:', error);
+    return false;
+  }
+}
+
+function storeRepeatState(campaignId, isRepeating) {
+  try {
+    window.localStorage.setItem(
+      `${MUSIC_REPEAT_KEY_PREFIX}${campaignId}`,
+      isRepeating ? 'on' : 'off'
+    );
+  } catch (error) {
+    console.error('Erro ao salvar a repetição da música:', error);
+  }
+}
+
+function loadStoredVolume(campaignId) {
+  try {
+    const volume = Number(window.localStorage.getItem(`${MUSIC_VOLUME_KEY_PREFIX}${campaignId}`));
+    return Number.isFinite(volume) ? Math.min(Math.max(volume, 0), 100) : 100;
+  } catch (error) {
+    console.error('Erro ao recuperar o volume da música:', error);
+    return 100;
+  }
+}
+
+function storeVolume(campaignId, volume) {
+  try {
+    window.localStorage.setItem(`${MUSIC_VOLUME_KEY_PREFIX}${campaignId}`, String(volume));
+  } catch (error) {
+    console.error('Erro ao salvar o volume da música:', error);
+  }
+}
+
 function clampWidgetPosition(position) {
   const margin = 8;
   return {
@@ -109,11 +149,16 @@ export default function CampaignMusicPlayer() {
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [videoId, setVideoId] = useState('');
   const [isPlaying, setIsPlaying] = useState(true);
+  const [isRepeating, setIsRepeating] = useState(false);
+  const [volume, setVolume] = useState(100);
+  const [isMuted, setIsMuted] = useState(false);
   const [position, setPosition] = useState(loadWidgetPosition);
   const channelRef = useRef(null);
   const channelReadyRef = useRef(false);
   const iframeRef = useRef(null);
   const playbackStateRef = useRef(true);
+  const repeatStateRef = useRef(false);
+  const lastNonZeroVolumeRef = useRef(100);
   const positionRef = useRef(position);
   const dragRef = useRef(null);
   const suppressClickRef = useRef(false);
@@ -136,10 +181,19 @@ export default function CampaignMusicPlayer() {
       setVideoId('');
       playbackStateRef.current = true;
       setIsPlaying(true);
+      repeatStateRef.current = false;
+      setIsRepeating(false);
       return undefined;
     }
 
     setVideoId(loadStoredVideoId(campaignId));
+    const storedRepeatState = loadStoredRepeatState(campaignId);
+    repeatStateRef.current = storedRepeatState;
+    setIsRepeating(storedRepeatState);
+    const storedVolume = loadStoredVolume(campaignId);
+    setVolume(storedVolume);
+    if (storedVolume > 0) lastNonZeroVolumeRef.current = storedVolume;
+    setIsMuted(false);
     const storedIsPlaying = loadStoredPlaybackState(campaignId);
     playbackStateRef.current = storedIsPlaying;
     setIsPlaying(storedIsPlaying);
@@ -154,6 +208,11 @@ export default function CampaignMusicPlayer() {
           playbackStateRef.current = true;
           setIsPlaying(true);
           storePlaybackState(campaignId, true);
+          if (typeof payload.repeat === 'boolean') {
+            repeatStateRef.current = payload.repeat;
+            setIsRepeating(payload.repeat);
+            storeRepeatState(campaignId, payload.repeat);
+          }
         }
       })
       .on('broadcast', { event: 'playback-state' }, ({ payload }) => {
@@ -169,6 +228,14 @@ export default function CampaignMusicPlayer() {
             }),
             YOUTUBE_EMBED_ORIGIN
           );
+        }
+      })
+      .on('broadcast', { event: 'repeat-state' }, ({ payload }) => {
+        if (typeof payload?.isRepeating === 'boolean') {
+          repeatStateRef.current = payload.isRepeating;
+          setIsRepeating(payload.isRepeating);
+          storeRepeatState(campaignId, payload.isRepeating);
+          sendPlayerCommand('setLoop', payload.isRepeating);
         }
       });
 
@@ -187,15 +254,45 @@ export default function CampaignMusicPlayer() {
     };
   }, [activeCampaign?.id]);
 
-  const sendPlayerCommand = (command) => {
+  const sendPlayerCommand = (command, value) => {
     iframeRef.current?.contentWindow?.postMessage(
-      JSON.stringify({ event: 'command', func: command, args: [] }),
+      JSON.stringify({
+        event: 'command',
+        func: command,
+        args: command === 'setVolume' || command === 'setLoop' ? [value] : [],
+      }),
       YOUTUBE_EMBED_ORIGIN
     );
   };
 
   const handlePlayerLoad = () => {
+    sendPlayerCommand('setVolume', isMuted ? 0 : volume);
+    sendPlayerCommand('setLoop', repeatStateRef.current);
     if (!playbackStateRef.current) sendPlayerCommand('pauseVideo');
+  };
+
+  const handleVolumeChange = (event) => {
+    const nextVolume = Number(event.target.value);
+    setVolume(nextVolume);
+    setIsMuted(nextVolume === 0);
+    if (nextVolume > 0) lastNonZeroVolumeRef.current = nextVolume;
+    storeVolume(activeCampaign.id, nextVolume);
+    sendPlayerCommand('setVolume', nextVolume);
+  };
+
+  const handleToggleMute = () => {
+    const nextIsMuted = !isMuted;
+    setIsMuted(nextIsMuted);
+    if (nextIsMuted) {
+      sendPlayerCommand('mute');
+      return;
+    }
+
+    const nextVolume = volume || lastNonZeroVolumeRef.current;
+    setVolume(nextVolume);
+    storeVolume(activeCampaign.id, nextVolume);
+    sendPlayerCommand('setVolume', nextVolume);
+    sendPlayerCommand('unMute');
   };
 
   const handlePlay = async (event) => {
@@ -221,7 +318,7 @@ export default function CampaignMusicPlayer() {
       const status = await channel.send({
         type: 'broadcast',
         event: 'play-youtube',
-        payload: { videoId: nextVideoId },
+        payload: { videoId: nextVideoId, repeat: repeatStateRef.current },
       });
       if (status !== 'ok') {
         console.error('Falha ao enviar a música para a campanha:', status);
@@ -262,6 +359,35 @@ export default function CampaignMusicPlayer() {
     } catch (error) {
       console.error('Falha ao sincronizar o estado da música:', error);
       showToast('O controle da música não foi sincronizado com os jogadores.', 'error');
+    }
+  };
+
+  const handleToggleRepeat = async () => {
+    const channel = channelRef.current;
+    if (!channel || !channelReadyRef.current) {
+      showToast('Aguarde a conexão com a campanha para alterar a repetição.', 'error');
+      return;
+    }
+
+    const nextIsRepeating = !repeatStateRef.current;
+    repeatStateRef.current = nextIsRepeating;
+    setIsRepeating(nextIsRepeating);
+    storeRepeatState(activeCampaign.id, nextIsRepeating);
+    sendPlayerCommand('setLoop', nextIsRepeating);
+
+    try {
+      const status = await channel.send({
+        type: 'broadcast',
+        event: 'repeat-state',
+        payload: { isRepeating: nextIsRepeating },
+      });
+      if (status !== 'ok') {
+        console.error('Falha ao sincronizar a repetição da música:', status);
+        showToast('A repetição não foi sincronizada com os jogadores.', 'error');
+      }
+    } catch (error) {
+      console.error('Falha ao sincronizar a repetição da música:', error);
+      showToast('A repetição não foi sincronizada com os jogadores.', 'error');
     }
   };
 
@@ -387,7 +513,7 @@ export default function CampaignMusicPlayer() {
                 ref={iframeRef}
                 key={videoId}
                 title="Música da campanha no YouTube"
-                src={`${YOUTUBE_EMBED_ORIGIN}/embed/${videoId}?autoplay=1&playsinline=1&controls=0&disablekb=1&enablejsapi=1&origin=${encodeURIComponent(window.location.origin)}&rel=0`}
+                src={`${YOUTUBE_EMBED_ORIGIN}/embed/${videoId}?autoplay=1&playsinline=1&controls=0&disablekb=1&enablejsapi=1&origin=${encodeURIComponent(window.location.origin)}&rel=0&loop=${isRepeating ? 1 : 0}&playlist=${videoId}`}
                 onLoad={handlePlayerLoad}
                 className={`aspect-video w-full rounded-lg bg-black ${isMaster ? '' : 'pointer-events-none'}`}
                 allow="autoplay; encrypted-media; picture-in-picture"
@@ -401,14 +527,29 @@ export default function CampaignMusicPlayer() {
                       : 'O mestre controla a reprodução; use o botão abaixo se o autoplay for bloqueado.'}
                   </p>
                   {isMaster ? (
-                    <button
-                      type="button"
-                      onClick={handleTogglePlayback}
-                      className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-bold text-zinc-100 transition hover:border-red-600 hover:text-red-300"
-                    >
-                      <i className={`fa-solid ${isPlaying ? 'fa-pause' : 'fa-play'}`}></i>
-                      {isPlaying ? 'Pausar para todos' : 'Retomar para todos'}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleTogglePlayback}
+                        className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-bold text-zinc-100 transition hover:border-red-600 hover:text-red-300"
+                      >
+                        <i className={`fa-solid ${isPlaying ? 'fa-pause' : 'fa-play'}`}></i>
+                        {isPlaying ? 'Pausar para todos' : 'Retomar para todos'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleToggleRepeat}
+                        aria-pressed={isRepeating}
+                        className={`mt-2 flex w-full items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-bold transition ${
+                          isRepeating
+                            ? 'border-red-600 bg-red-950/60 text-red-300'
+                            : 'border-zinc-700 bg-zinc-900 text-zinc-100 hover:border-red-600 hover:text-red-300'
+                        }`}
+                      >
+                        <i className="fa-solid fa-repeat"></i>
+                        {isRepeating ? 'Repetição ativada' : 'Repetir música'}
+                      </button>
+                    </>
                   ) : (
                     <button
                       type="button"
@@ -422,6 +563,28 @@ export default function CampaignMusicPlayer() {
                       Ativar reprodução
                     </button>
                   )}
+                  <div className="mt-3 flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleToggleMute}
+                      aria-label={isMuted ? 'Ativar volume' : 'Silenciar música'}
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-red-600 hover:text-red-300"
+                    >
+                      <i className={`fa-solid ${isMuted || volume === 0 ? 'fa-volume-xmark' : volume < 50 ? 'fa-volume-low' : 'fa-volume-high'}`}></i>
+                    </button>
+                    <input
+                      type="range"
+                      min="0"
+                      max="100"
+                      value={isMuted ? 0 : volume}
+                      onChange={handleVolumeChange}
+                      aria-label="Volume da música"
+                      className="min-w-0 flex-1 accent-red-600"
+                    />
+                    <span className="w-8 text-right text-[10px] text-zinc-400">
+                      {isMuted ? 0 : volume}%
+                    </span>
+                  </div>
                 </>
               )}
             </div>
