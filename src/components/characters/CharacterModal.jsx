@@ -568,12 +568,6 @@ export default function CharacterModal() {
       setFormData((previous) => updateSkillTraining(previous, skillId, "nao_treinado"));
       return;
     }
-
-    const maxSkills = formData.characterClass === "Especialista" ? 6 : 2;
-    if (currentSkills.length >= maxSkills) {
-      showToast(`O limite desta classe é ${maxSkills} perícias treinadas.`, "error");
-      return;
-    }
     setFormData((previous) => updateSkillTraining(previous, skillId, "treinado"));
   };
 
@@ -753,7 +747,6 @@ export default function CharacterModal() {
   const activeSkillTrainingIndex = activeSkillTrainingKey
     ? SKILL_TRAINING_LEVEL_KEYS.indexOf(activeSkillTrainingKey)
     : -1;
-  const maxTrainedSkills = formData.characterClass === "Especialista" ? 6 : 2;
   const trainedSkillCount = getTrainedSkillIds(formData).length;
 
   return (
@@ -1303,7 +1296,7 @@ export default function CharacterModal() {
             </section>
           )}
 
-          {/* Seleção limitada de perícias para criação de personagens jogadores */}
+          {/* Seleção de perícias para criação de personagens jogadores */}
           {!editingCharacter && formData.type === "Jogador" && (
             <div className="rounded-xl border border-zinc-800 bg-zinc-950/60 p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1312,13 +1305,11 @@ export default function CharacterModal() {
                     <i className="fa-solid fa-graduation-cap"></i> 2.1 Perícias Treinadas (+5 de Bônus Oficial)
                   </span>
                   <p className="mt-0.5 text-[11px] text-zinc-400">
-                    {formData.characterClass === "Especialista"
-                      ? "Especialista: começa com 2 perícias iniciais + 4 adicionais de classe (total: 6)."
-                      : "Personagens iniciam com 2 perícias treinadas à sua escolha."}
+                    Selecione quantas perícias desejar treinar.
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 rounded border border-emerald-800 bg-emerald-950 px-2.5 py-1 font-mono text-xs font-bold text-emerald-400">
-                  Perícias: {trainedSkillCount} / {maxTrainedSkills}
+                  Perícias: {trainedSkillCount}
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-2 pt-1 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
