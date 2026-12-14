@@ -20,12 +20,52 @@ export default function CharacterCard({
     duplicateCharacter,
     deleteCharacter,
     toggleCharacterSharing,
+    toggleCharacterFieldSharing,
   } = useCharacters();
   const { profiles, isMaster } = useProfiles();
+  const sharedFields = character.sharedFields || {};
+  const isSharedField = (field) => Object.prototype.hasOwnProperty.call(sharedFields, field);
+  const fieldLabels = {
+    type: 'tipo',
+    characterClass: 'classe',
+    god: 'divindade',
+    hp: 'PV',
+    resource: 'PF',
+    defense: 'defesa',
+  };
+  const toggleField = (field, event) => {
+    event.stopPropagation();
+    toggleCharacterFieldSharing(character.id, field);
+  };
+  const renderShareableField = (field, value, className = '') => {
+    if (restricted) {
+      return (
+        <span className={className}>
+          {isSharedField(field) ? value : '?'}
+        </span>
+      );
+    }
 
+    if (!isMaster) return <span className={className}>{value}</span>;
+
+    return (
+      <button
+        type="button"
+        onClick={(event) => toggleField(field, event)}
+        title={`${sharedFields[field] === true ? 'Ocultar' : 'Mostrar'} este campo para os jogadores`}
+        aria-label={`${sharedFields[field] === true ? 'Ocultar' : 'Mostrar'} ${fieldLabels[field]} para os jogadores`}
+        className={`${className} inline-flex items-center gap-1 rounded px-1 hover:bg-zinc-800`}
+      >
+        {value}
+        <i className={`fa-solid ${sharedFields[field] === true ? 'fa-eye' : 'fa-eye-slash'} text-[9px] text-zinc-500`} aria-hidden="true"></i>
+      </button>
+    );
+  };
+
+  const displayType = restricted ? sharedFields.type : character.type;
   let badgeStyle = 'bg-red-950 text-red-400 border-red-800';
-  if (character.type === 'Jogador') badgeStyle = 'bg-blue-950 text-blue-400 border-blue-800';
-  if (character.type === 'NPC') badgeStyle = 'bg-amber-950 text-amber-400 border-amber-800';
+  if (displayType === 'Jogador') badgeStyle = 'bg-blue-950 text-blue-400 border-blue-800';
+  if (displayType === 'NPC') badgeStyle = 'bg-amber-950 text-amber-400 border-amber-800';
 
   const hpMax = character.hpMax ?? 0;
   const hpCurrent = character.hpCurrent ?? hpMax;
@@ -33,6 +73,9 @@ export default function CharacterCard({
   const focusCurrent = character.resourceCurrent ?? focusMax;
   const { defense } = getArmorAdjustedStats(character);
   const god = ECOS_GODS.find((item) => item.id === character.god);
+  const sharedGod = ECOS_GODS.find((item) => item.id === sharedFields.god);
+  const sharedHp = sharedFields.hp;
+  const sharedResource = sharedFields.resource;
   const ownerName = profiles.find((profile) => profile.id === character.ownerProfileId)?.name
     || (character.ownerProfileId ? 'Perfil removido' : 'Sem dono');
 
@@ -85,7 +128,7 @@ export default function CharacterCard({
           <div>
             <div className="flex items-center gap-2">
               <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950 text-sm font-bold text-zinc-500">
-                {!restricted && character.avatar ? (
+                {character.avatar ? (
                   <img src={character.avatar} alt={`Avatar de ${character.name}`} className="h-full w-full object-cover" loading="lazy" />
                 ) : (
                   character.name?.charAt(0)?.toUpperCase() || '?'
@@ -94,25 +137,23 @@ export default function CharacterCard({
               <h3 className="font-extrabold text-base text-zinc-100">{character.name}</h3>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 mt-1 text-xs">
-              <span className={`inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${badgeStyle}`}>
-                {restricted ? '?' : character.type}
-              </span>
-              {restricted ? (
-                <span className="text-xs text-zinc-500 font-semibold">?</span>
-              ) : character.type !== 'Monstro' && character.characterClass && (
-                <span className="text-xs text-zinc-300 font-semibold">
-                  {character.characterClass}
-                </span>
+              {renderShareableField(
+                'type',
+                displayType || '?',
+                `inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${badgeStyle}`,
+              )}
+              {(restricted || (character.type !== 'Monstro' && character.characterClass)) && renderShareableField(
+                'characterClass',
+                restricted ? sharedFields.characterClass : character.characterClass,
+                'text-xs text-zinc-300 font-semibold',
               )}
               <span className="text-[11px] font-semibold text-amber-400">
                 {character.race || 'Sem raça'}
               </span>
-              {restricted ? (
-                <span className="text-[11px] font-semibold text-zinc-500">?</span>
-              ) : god && god.id !== 'nenhum' && (
-                <span className="text-[11px] font-semibold text-purple-400">
-                  {god.name}
-                </span>
+              {(restricted || (god && god.id !== 'nenhum')) && renderShareableField(
+                'god',
+                restricted ? (sharedGod?.name || sharedFields.god) : god?.name,
+                'text-[11px] font-semibold text-purple-400',
               )}
               <span className="text-[11px] font-semibold text-zinc-500">
                 <><i className="fa-solid fa-user-tag me-1"></i>Dono: {ownerName}</>
@@ -191,15 +232,15 @@ export default function CharacterCard({
         >
           <div className="bg-zinc-950 p-1.5 rounded-lg border border-zinc-800">
             <span className="text-zinc-500 block text-[9px] font-bold uppercase">PV (Vida)</span>
-            <span className="font-black text-emerald-400 text-sm">{restricted ? '?' : `${hpCurrent}/${hpMax}`}</span>
+            {renderShareableField('hp', restricted ? `${sharedHp?.current ?? '?'}/${sharedHp?.max ?? '?'}` : `${hpCurrent}/${hpMax}`, 'font-black text-emerald-400 text-sm')}
           </div>
           <div className="bg-zinc-950 p-1.5 rounded-lg border border-zinc-800">
             <span className="text-zinc-500 block text-[9px] font-bold uppercase">PF (Foco)</span>
-            <span className="font-black text-purple-400 text-sm">{restricted ? '?' : `${focusCurrent}/${focusMax}`}</span>
+            {renderShareableField('resource', restricted ? `${sharedResource?.current ?? '?'}/${sharedResource?.max ?? '?'}` : `${focusCurrent}/${focusMax}`, 'font-black text-purple-400 text-sm')}
           </div>
           <div className="bg-zinc-950 p-1.5 rounded-lg border border-zinc-800">
             <span className="text-zinc-500 block text-[9px] font-bold uppercase">Defesa</span>
-            <span className="font-black text-blue-400 text-sm">{restricted ? '?' : defense ?? 10}</span>
+            {renderShareableField('defense', restricted ? sharedFields.defense ?? '?' : defense ?? 10, 'font-black text-blue-400 text-sm')}
           </div>
         </div>
       </div>

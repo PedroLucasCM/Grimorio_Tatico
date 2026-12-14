@@ -159,7 +159,7 @@ export function CharacterProvider({ children }) {
 
     const { data, error } = await supabase
       .from('shared_character_cards')
-      .select('character_id, name, race, owner_profile_id')
+      .select('character_id, name, race, owner_profile_id, avatar, shared_fields')
       .eq('campaign_id', activeCampaignId);
 
     if (error) {
@@ -176,11 +176,15 @@ export function CharacterProvider({ children }) {
       name,
       race,
       owner_profile_id,
+      avatar,
+      shared_fields,
     }) => ({
       id: character_id,
       name,
       race,
       ownerProfileId: owner_profile_id || '',
+      avatar: avatar || '',
+      sharedFields: shared_fields || {},
     })));
   }, [activeCampaignId, isMaster, showToast, useRemoteStorage, user]);
 
@@ -357,6 +361,28 @@ export function CharacterProvider({ children }) {
     scheduleCharacterUpdate(updatedCharacter, true);
   }, [isMaster, scheduleCharacterUpdate]);
 
+  const toggleCharacterFieldSharing = useCallback((id, field) => {
+    if (!isMaster) return;
+
+    const character = charactersRef.current.find((item) => item.id === id);
+    if (!character) return;
+
+    const sharedFields = {
+      ...(character.sharedFields || {}),
+      [field]: character.sharedFields?.[field] !== true,
+    };
+    const updatedCharacter = { ...character, sharedFields };
+    const updatedCharacters = charactersRef.current.map((item) => (
+      item.id === id ? updatedCharacter : item
+    ));
+    charactersRef.current = updatedCharacters;
+    setCharacters(updatedCharacters);
+    setViewingCharacter((current) => (
+      current?.id === id ? { ...current, sharedFields } : current
+    ));
+    scheduleCharacterUpdate(updatedCharacter, true);
+  }, [isMaster, scheduleCharacterUpdate]);
+
   const toggleCharacterCondition = useCallback((id, condName) => {
     let updatedCharacter = null;
     setCharacters(prev => prev.map(character => {
@@ -462,6 +488,7 @@ export function CharacterProvider({ children }) {
     const characterToSave = {
       ...charData,
       ownerProfileId,
+      sharedFields: charData.sharedFields || (index !== -1 ? prev[index].sharedFields || {} : {}),
       type: !isMaster && index === -1 ? 'Jogador' : (charData.type || 'Jogador'),
     };
 
@@ -724,6 +751,7 @@ export function CharacterProvider({ children }) {
         closeViewModal,
         updateCharacterStats,
         toggleCharacterSharing,
+        toggleCharacterFieldSharing,
         toggleCharacterCondition,
         toggleCharacterEffect,
         updateCombatantEffects,

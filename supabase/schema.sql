@@ -90,7 +90,10 @@ create table public.shared_character_cards (
   name text not null,
   race text not null default '',
   owner_profile_id uuid references public.profiles (id) on delete set null,
-  is_player_character boolean not null default false
+  is_player_character boolean not null default false,
+  avatar text,
+  shared_fields jsonb not null default '{}'::jsonb
+    check (jsonb_typeof(shared_fields) = 'object')
 );
 
 create index shared_character_cards_campaign_idx
@@ -169,6 +172,45 @@ create trigger characters_set_updated_at
 before update on public.characters
 for each row execute function public.set_updated_at();
 
+create or replace function public.shared_character_card_fields(
+  sheet_data jsonb,
+  character_type text
+)
+returns jsonb
+language sql
+immutable
+set search_path = ''
+as $$
+  select jsonb_strip_nulls(jsonb_build_object(
+    'type', case
+      when sheet_data #>> '{sharedFields,type}' = 'true' then to_jsonb(character_type)
+    end,
+    'characterClass', case
+      when sheet_data #>> '{sharedFields,characterClass}' = 'true' then sheet_data -> 'characterClass'
+    end,
+    'god', case
+      when sheet_data #>> '{sharedFields,god}' = 'true' then sheet_data -> 'god'
+    end,
+    'hp', case
+      when sheet_data #>> '{sharedFields,hp}' = 'true' then jsonb_build_object(
+        'current', coalesce(sheet_data -> 'hpCurrent', sheet_data -> 'hpMax', '0'::jsonb),
+        'max', coalesce(sheet_data -> 'hpMax', '0'::jsonb)
+      )
+    end,
+    'resource', case
+      when sheet_data #>> '{sharedFields,resource}' = 'true' then jsonb_build_object(
+        'current', coalesce(sheet_data -> 'resourceCurrent', sheet_data -> 'resourceMax', '0'::jsonb),
+        'max', coalesce(sheet_data -> 'resourceMax', '0'::jsonb)
+      )
+    end,
+    'defense', case
+      when sheet_data #>> '{sharedFields,defense}' = 'true' then coalesce(sheet_data -> 'defense', '10'::jsonb)
+    end
+  ));
+$$;
+
+revoke all on function public.shared_character_card_fields(jsonb, text) from public, anon, authenticated;
+
 create or replace function public.sync_shared_character_card()
 returns trigger
 language plpgsql
@@ -188,7 +230,9 @@ begin
       name,
       race,
       owner_profile_id,
-      is_player_character
+      is_player_character,
+      avatar,
+      shared_fields
     )
     values (
       new.id,
@@ -196,14 +240,18 @@ begin
       new.name,
       coalesce(new.sheet_data ->> 'race', ''),
       new.owner_user_id,
-      new.character_type = 'Jogador'
+      new.character_type = 'Jogador',
+      nullif(new.sheet_data ->> 'avatar', ''),
+      public.shared_character_card_fields(new.sheet_data, new.character_type)
     )
     on conflict (character_id) do update
       set campaign_id = excluded.campaign_id,
           name = excluded.name,
           race = excluded.race,
           owner_profile_id = excluded.owner_profile_id,
-          is_player_character = excluded.is_player_character;
+          is_player_character = excluded.is_player_character,
+          avatar = excluded.avatar,
+          shared_fields = excluded.shared_fields;
   else
     delete from public.shared_character_cards where character_id = new.id;
   end if;
