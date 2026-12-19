@@ -16,7 +16,8 @@ export function DiceProvider({ children }) {
     setLogs([]);
   }, []);
 
-  const rollDice = useCallback((sides, count = 1, mod = 0) => {
+  const rollDice = useCallback((sides, count = 1, mod = 0, options = {}) => {
+    const isPrivate = Boolean(options?.isPrivate);
     const rolls = [];
     let sum = 0;
     for (let i = 0; i < count; i++) {
@@ -47,7 +48,8 @@ export function DiceProvider({ children }) {
       badge: `Total: ${total}`,
       badgeColor: 'bg-blue-950 text-blue-400 border-blue-800',
       detail: `Dados: [${rolls.join(', ')}] ${modStr}\nTotal: **${total}**`,
-      time
+      time,
+      isPrivate
     });
 
     return total;

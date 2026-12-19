@@ -1,13 +1,16 @@
 import React, { useState } from 'react';
 import { useDice } from '../../context/DiceContext.jsx';
+import { useProfiles } from '../../context/ProfileContext.jsx';
 
 export default function DiceRoller() {
   const { logs, rollDice, clearDiceLog } = useDice();
+  const { isMaster } = useProfiles();
   const [count, setCount] = useState(1);
   const [mod, setMod] = useState(0);
+  const [isPrivateRoll, setIsPrivateRoll] = useState(false);
 
   const handleRoll = (sides) => {
-    rollDice(sides, Number(count) || 1, Number(mod) || 0);
+    rollDice(sides, Number(count) || 1, Number(mod) || 0, { isPrivate: isMaster && isPrivateRoll });
   };
 
   const diceTypes = [
@@ -55,6 +58,18 @@ export default function DiceRoller() {
                 className="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-sm text-zinc-200 focus:border-red-600 focus:outline-none"
               />
             </div>
+
+            {isMaster && (
+              <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-zinc-300 bg-zinc-950/70 border border-zinc-800 rounded-lg px-3 py-2">
+                <input
+                  type="checkbox"
+                  checked={isPrivateRoll}
+                  onChange={(e) => setIsPrivateRoll(e.target.checked)}
+                  className="rounded border-zinc-700 bg-zinc-900 text-red-600 focus:ring-red-600"
+                />
+                <span>Rolagem oculta (só Mestre)</span>
+              </label>
+            )}
 
             <div>
               <label className="block text-xs font-semibold text-zinc-400 mb-2">

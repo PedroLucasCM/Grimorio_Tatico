@@ -244,12 +244,24 @@ export default function EventFeed() {
                     className="bg-zinc-900/80 border border-zinc-800/70 hover:border-zinc-700/80 rounded-xl p-2.5 transition flex flex-col gap-1.5 shadow-sm"
                   >
                   <div className="flex items-center justify-between gap-1.5">
-                    <span
-                      className={`text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded border ${ev.badgeColor}`}
-                    >
-                      {ev.badge}
-                    </span>
-                    <span className="text-[10px] text-zinc-500 font-mono">{ev.time}</span>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className={`text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded border shrink-0 ${ev.badgeColor}`}
+                      >
+                        {ev.badge}
+                      </span>
+                      {ev.isPrivate && (
+                        <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded border bg-zinc-800/90 text-zinc-300 border-zinc-700 shrink-0">
+                          Oculto
+                        </span>
+                      )}
+                      {ev.authorName && (
+                        <span className="text-[10px] text-zinc-400 truncate">
+                          {ev.authorName}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[10px] text-zinc-500 font-mono shrink-0">{ev.time}</span>
                   </div>
 
                   <h4 className="text-xs font-bold text-zinc-200 tracking-tight leading-snug">

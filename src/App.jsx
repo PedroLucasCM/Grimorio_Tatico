@@ -119,9 +119,9 @@ export default function App() {
   return (
     <ThemeProvider>
       <ToastProvider>
-        <FeedProvider>
-          <DiceProvider>
-            <ProfileProvider>
+        <ProfileProvider>
+          <FeedProvider>
+            <DiceProvider>
               <CharacterProvider>
                 <CombatProvider>
                   <>
@@ -130,9 +130,9 @@ export default function App() {
                   </>
                 </CombatProvider>
               </CharacterProvider>
-            </ProfileProvider>
-          </DiceProvider>
-        </FeedProvider>
+            </DiceProvider>
+          </FeedProvider>
+        </ProfileProvider>
       </ToastProvider>
     </ThemeProvider>
   );
