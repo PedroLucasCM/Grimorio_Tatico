@@ -87,7 +87,15 @@ function MainLayout() {
       />
 
       {/* Main Content Area */}
-      <main className={`${activeTab === 'map' ? 'w-full px-0 py-4' : 'max-w-7xl mx-auto w-full px-4 py-6'} space-y-6 flex-1`}>
+      <main
+        className={`${
+          activeTab === 'map'
+            ? 'w-full px-0 py-4'
+            : activeTab === 'combat'
+            ? 'max-w-[1600px] mx-auto w-full px-4 py-6'
+            : 'max-w-7xl mx-auto w-full px-4 py-6'
+        } space-y-6 flex-1`}
+      >
         {error && (
           <p role="alert" className="rounded-lg border border-red-900 bg-red-950/50 p-3 text-sm text-red-300">
             {error}

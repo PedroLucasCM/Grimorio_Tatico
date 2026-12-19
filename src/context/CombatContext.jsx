@@ -41,6 +41,8 @@ function buildCombatantRow(combatant, campaignId, sessionId) {
     character_type: combatant.type || 'Jogador',
     initiative: Number.isFinite(combatant.rolledInit) ? Math.trunc(combatant.rolledInit) : 0,
     initiative_base: getInitiativeBase(combatant),
+    grid_x: Number.isFinite(combatant.gridX) ? Math.max(0, Math.trunc(combatant.gridX)) : 0,
+    grid_y: Number.isFinite(combatant.gridY) ? Math.max(0, Math.trunc(combatant.gridY)) : 0,
     conditions: Array.isArray(combatant.conditions) ? combatant.conditions : [],
   };
 }
@@ -297,6 +299,8 @@ export function CombatProvider({ children }) {
         sessionId: null,
         round: 1,
         turnIndex: 0,
+        gridCols: 20,
+        gridRows: 15,
         combatants: []
       };
     }
@@ -305,6 +309,8 @@ export function CombatProvider({ children }) {
       active: false,
       round: 1,
       turnIndex: 0,
+      gridCols: 20,
+      gridRows: 15,
       combatants: []
     };
   });
@@ -318,13 +324,13 @@ export function CombatProvider({ children }) {
     if (!useRemoteStorage) return;
     if (!user || !activeCampaignId) {
       skipNextRemoteSyncRef.current = true;
-      setCombat({ active: false, sessionId: null, round: 1, turnIndex: 0, combatants: [] });
+      setCombat({ active: false, sessionId: null, round: 1, turnIndex: 0, gridCols: 20, gridRows: 15, combatants: [] });
       return;
     }
 
     const { data: session, error: sessionError } = await supabase
       .from('combat_sessions')
-      .select('id, campaign_id, status, round, turn_index, revision')
+      .select('id, campaign_id, status, round, turn_index, grid_cols, grid_rows, revision')
       .eq('campaign_id', activeCampaignId)
       .eq('status', 'active')
       .maybeSingle();
@@ -336,14 +342,14 @@ export function CombatProvider({ children }) {
 
     if (!session) {
       skipNextRemoteSyncRef.current = true;
-      setCombat({ active: false, sessionId: null, round: 1, turnIndex: 0, combatants: [] });
+      setCombat({ active: false, sessionId: null, round: 1, turnIndex: 0, gridCols: 20, gridRows: 15, combatants: [] });
       return;
     }
 
     const [combatantsRes, privateRes] = await Promise.all([
       supabase
         .from('combatants')
-        .select('id, character_id, owner_user_id, name, character_type, initiative, initiative_base, conditions')
+        .select('id, character_id, owner_user_id, name, character_type, initiative, initiative_base, grid_x, grid_y, conditions')
         .eq('combat_id', session.id)
         .eq('campaign_id', activeCampaignId)
         .order('initiative', { ascending: false })
@@ -378,6 +384,8 @@ export function CombatProvider({ children }) {
           type: row.character_type,
           rolledInit: row.initiative,
           initiativeBase: row.initiative_base,
+          gridX: Number.isFinite(row.grid_x) ? row.grid_x : 0,
+          gridY: Number.isFinite(row.grid_y) ? row.grid_y : 0,
           conditions: Array.isArray(row.conditions) ? row.conditions : [],
           hasPrivateState: true,
         };
@@ -391,6 +399,8 @@ export function CombatProvider({ children }) {
         type: row.character_type,
         rolledInit: row.initiative,
         initiativeBase: row.initiative_base,
+        gridX: Number.isFinite(row.grid_x) ? row.grid_x : 0,
+        gridY: Number.isFinite(row.grid_y) ? row.grid_y : 0,
         conditions: Array.isArray(row.conditions) ? row.conditions : [],
         hasPrivateState: false,
       };
@@ -404,6 +414,8 @@ export function CombatProvider({ children }) {
       sessionId: session.id,
       round: session.round,
       turnIndex: Math.min(session.turn_index, Math.max(0, loadedCombatants.length - 1)),
+      gridCols: Number.isFinite(session.grid_cols) ? session.grid_cols : 20,
+      gridRows: Number.isFinite(session.grid_rows) ? session.grid_rows : 15,
       combatants: loadedCombatants,
     });
   }, [activeCampaignId, showToast, useRemoteStorage, user]);
@@ -462,6 +474,8 @@ export function CombatProvider({ children }) {
         .update({
           round: snapshot.round,
           turn_index: snapshot.turnIndex,
+          grid_cols: snapshot.gridCols || 20,
+          grid_rows: snapshot.gridRows || 15,
           updated_by: user.id,
         })
         .eq('id', snapshot.sessionId)
@@ -617,6 +631,22 @@ export function CombatProvider({ children }) {
     rerollEqualInitiatives(combatants);
     combatants.sort(compareCombatantsByInitiative);
 
+    const initialGridCols = 20;
+    const initialGridRows = 15;
+    let playerIdx = 0;
+    let enemyIdx = 0;
+    combatants.forEach((combatant) => {
+      if (combatant.type === 'Jogador') {
+        combatant.gridX = 1 + Math.floor(playerIdx / 11);
+        combatant.gridY = 2 + (playerIdx % 11);
+        playerIdx += 1;
+      } else {
+        combatant.gridX = initialGridCols - 2 - Math.floor(enemyIdx / 11);
+        combatant.gridY = 2 + (enemyIdx % 11);
+        enemyIdx += 1;
+      }
+    });
+
     if (useRemoteStorage) {
       if (!activeCampaignId || !user?.id) {
         showToast('Selecione uma campanha antes de iniciar o combate.', 'error');
@@ -636,6 +666,8 @@ export function CombatProvider({ children }) {
           status: 'active',
           round: 1,
           turn_index: 0,
+          grid_cols: initialGridCols,
+          grid_rows: initialGridRows,
         })
         .select('id')
         .single();
@@ -671,6 +703,8 @@ export function CombatProvider({ children }) {
         sessionId: session.id,
         round: 1,
         turnIndex: 0,
+        gridCols: initialGridCols,
+        gridRows: initialGridRows,
         combatants
       });
     } else {
@@ -678,6 +712,8 @@ export function CombatProvider({ children }) {
         active: true,
         round: 1,
         turnIndex: 0,
+        gridCols: initialGridCols,
+        gridRows: initialGridRows,
         combatants
       });
     }
@@ -2664,6 +2700,63 @@ export function CombatProvider({ children }) {
     });
   }, [combat.combatants, addDiceLog, addFeedEvent, showToast, openTargetModal]);
 
+  const moveCombatantToken = useCallback(async (instanceId, rawX, rawY) => {
+    const cols = Number.isFinite(combat.gridCols) ? combat.gridCols : 20;
+    const rows = Number.isFinite(combat.gridRows) ? combat.gridRows : 15;
+    const nextX = Math.max(0, Math.min(Math.trunc(rawX), cols - 1));
+    const nextY = Math.max(0, Math.min(Math.trunc(rawY), rows - 1));
+
+    const target = combat.combatants.find((c) => (c.instanceId || c.combatantId || c.id) === instanceId);
+    if (!target) return;
+    if (useRemoteStorage && !isMaster && target.ownerProfileId !== user?.id) {
+      showToast('Você só pode mover o token do seu próprio personagem.', 'error');
+      return;
+    }
+
+    if (useRemoteStorage) {
+      skipNextRemoteSyncRef.current = true;
+    }
+
+    setCombat((prev) => ({
+      ...prev,
+      combatants: prev.combatants.map((c) => (
+        (c.instanceId || c.combatantId || c.id) === instanceId
+          ? { ...c, gridX: nextX, gridY: nextY }
+          : c
+      )),
+    }));
+
+    if (useRemoteStorage && combat.sessionId) {
+      const combatantId = target.combatantId || target.instanceId;
+      const { error } = await supabase.rpc('move_combatant_token', {
+        p_combat_id: combat.sessionId,
+        p_combatant_id: combatantId,
+        p_grid_x: nextX,
+        p_grid_y: nextY,
+      });
+      if (error) {
+        showToast(`Erro ao mover token: ${error.message}`, 'error');
+        loadCombatFromSupabase();
+      }
+    }
+  }, [combat.combatants, combat.gridCols, combat.gridRows, combat.sessionId, isMaster, loadCombatFromSupabase, showToast, useRemoteStorage, user?.id]);
+
+  const updateGridSize = useCallback((rawCols, rawRows) => {
+    if (useRemoteStorage && !isMaster) return;
+    const nextCols = Math.max(5, Math.min(60, Math.trunc(Number(rawCols) || 20)));
+    const nextRows = Math.max(5, Math.min(60, Math.trunc(Number(rawRows) || 15)));
+    setCombat((prev) => ({
+      ...prev,
+      gridCols: nextCols,
+      gridRows: nextRows,
+      combatants: prev.combatants.map((c) => ({
+        ...c,
+        gridX: Math.max(0, Math.min(c.gridX ?? 0, nextCols - 1)),
+        gridY: Math.max(0, Math.min(c.gridY ?? 0, nextRows - 1)),
+      })),
+    }));
+  }, [isMaster, useRemoteStorage]);
+
   return (
     <CombatContext.Provider
       value={{
@@ -2676,6 +2769,8 @@ export function CombatProvider({ children }) {
         nextTurn,
         prevTurn,
         endMyTurn,
+        moveCombatantToken,
+        updateGridSize,
         alterHp,
         setHpDirect,
         alterResource,

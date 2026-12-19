@@ -107,6 +107,8 @@ create table public.combat_sessions (
   status text not null default 'active' check (status in ('active', 'ended')),
   round integer not null default 1 check (round > 0),
   turn_index integer not null default 0 check (turn_index >= 0),
+  grid_cols integer not null default 20 check (grid_cols between 5 and 60),
+  grid_rows integer not null default 15 check (grid_rows between 5 and 60),
   revision bigint not null default 0 check (revision >= 0),
   created_by uuid not null default auth.uid() references public.profiles (id) on delete restrict,
   updated_by uuid not null default auth.uid() references public.profiles (id) on delete restrict,
@@ -129,6 +131,8 @@ create table public.combatants (
   character_type text not null,
   initiative integer not null,
   initiative_base integer not null default 0,
+  grid_x integer not null default 0 check (grid_x >= 0),
+  grid_y integer not null default 0 check (grid_y >= 0),
   conditions jsonb not null default '[]'::jsonb
     check (jsonb_typeof(conditions) = 'array'),
   created_at timestamptz not null default now(),
@@ -761,8 +765,8 @@ grant update (owner_user_id, name, character_type, sheet_data)
   on public.characters to authenticated;
 grant select on public.shared_character_cards to authenticated;
 grant select, delete on public.combat_sessions to authenticated;
-grant insert (campaign_id, status, round, turn_index) on public.combat_sessions to authenticated;
-grant update (status, round, turn_index, revision, updated_by) on public.combat_sessions to authenticated;
+grant insert (campaign_id, status, round, turn_index, grid_cols, grid_rows) on public.combat_sessions to authenticated;
+grant update (status, round, turn_index, grid_cols, grid_rows, revision, updated_by) on public.combat_sessions to authenticated;
 grant select, insert, update, delete on public.combatants to authenticated;
 grant select, insert, update, delete on public.combatant_private_state to authenticated;
 
@@ -897,6 +901,79 @@ grant execute on function public.shares_campaign_with(uuid) to authenticated;
 grant execute on function public.is_combatant_owner(text, uuid) to authenticated;
 grant execute on function public.join_campaign(uuid) to authenticated;
 grant execute on function public.end_player_turn(uuid, text, integer, integer, integer) to authenticated;
+
+create or replace function public.move_combatant_token(
+  p_combat_id uuid,
+  p_combatant_id text,
+  p_grid_x integer,
+  p_grid_y integer
+)
+returns table (
+  combatant_id text,
+  grid_x integer,
+  grid_y integer
+)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  session_row public.combat_sessions%rowtype;
+  target_row public.combatants%rowtype;
+  clamped_x integer;
+  clamped_y integer;
+begin
+  if auth.uid() is null then
+    raise exception 'Authentication required';
+  end if;
+
+  select *
+    into session_row
+  from public.combat_sessions
+  where id = p_combat_id
+    and status = 'active';
+
+  if not found then
+    raise exception 'Active combat session not found';
+  end if;
+
+  if not public.is_campaign_member(session_row.campaign_id) then
+    raise exception 'Only campaign members can move tokens';
+  end if;
+
+  select *
+    into target_row
+  from public.combatants
+  where id = p_combatant_id
+    and combat_id = p_combat_id
+    and campaign_id = session_row.campaign_id;
+
+  if not found then
+    raise exception 'Combatant not found in this combat';
+  end if;
+
+  if not (
+    public.is_campaign_master(session_row.campaign_id)
+    or target_row.owner_user_id = auth.uid()
+  ) then
+    raise exception 'You can only move your own character token';
+  end if;
+
+  clamped_x := greatest(0, least(coalesce(p_grid_x, 0), session_row.grid_cols - 1));
+  clamped_y := greatest(0, least(coalesce(p_grid_y, 0), session_row.grid_rows - 1));
+
+  update public.combatants
+  set grid_x = clamped_x,
+      grid_y = clamped_y
+  where id = p_combatant_id
+    and combat_id = p_combat_id;
+
+  return query select p_combatant_id, clamped_x, clamped_y;
+end;
+$$;
+
+revoke all on function public.move_combatant_token(uuid, text, integer, integer) from public, anon;
+grant execute on function public.move_combatant_token(uuid, text, integer, integer) to authenticated;
 
 create table public.campaign_feed_events (
   id uuid primary key default gen_random_uuid(),
